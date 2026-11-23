@@ -27,6 +27,22 @@ const MAX_CONTAS_POR_CICLO = 3;   // conexões IMAP simultâneas
 /** Um ciclo por vez: o anterior pode ainda estar em I/O. */
 let rodando = false;
 
+/**
+ * Recusas de login SEGUIDAS por conta. O Gmail às vezes recusa um login isolado mesmo
+ * com a senha certa — em 20/11/2026 uma recusa única pausou a conta dos códigos da
+ * Localiza por 3 dias com a senha válida. Só pausa depois de várias seguidas (5 × 30 s);
+ * senha trocada de verdade continua pausando rápido, antes de o Google bloquear a conta.
+ */
+const RECUSAS_PARA_PAUSAR = 5;
+const recusasSeguidas = new Map<string, number>();
+
+/** Motivo técnico curto da falha (código/mensagem do IMAP) — nunca conteúdo do email. */
+function motivo(err: unknown): string {
+  const causa: any = err instanceof ErroImap ? err.causa : err;
+  const txt = [causa?.code, causa?.responseText || causa?.message].filter(Boolean).join(' ');
+  return txt ? ` — ${String(txt).slice(0, 120)}` : '';
+}
+
 async function processarConta(conta: {
   id: string; empresaId: string; email: string; senhaCriptografada: string;
   ultimoUid: number | null; uidValidity: string | null;
@@ -51,6 +67,7 @@ async function processarConta(conta: {
       ultimoUid: conta.ultimoUid,
       uidValidity: conta.uidValidity,
     });
+    recusasSeguidas.delete(conta.id);
 
     // 1º ciclo (ou caixa recriada): só marca o ponto de partida, sem processar histórico
     if (conta.ultimoUid === null || conta.uidValidity !== uidValidity) {
@@ -135,6 +152,13 @@ async function processarConta(conta: {
     }
   } catch (err) {
     if (err instanceof ErroImap && err.tipo === 'CREDENCIAL_INVALIDA') {
+      const n = (recusasSeguidas.get(conta.id) ?? 0) + 1;
+      if (n < RECUSAS_PARA_PAUSAR) {
+        recusasSeguidas.set(conta.id, n);
+        console.warn(`[EmailAutomacao] Conta ${conta.id}: login recusado (${n}/${RECUSAS_PARA_PAUSAR})${motivo(err)}.`);
+        return;
+      }
+      recusasSeguidas.delete(conta.id);
       // Para de tentar: insistir com senha recusada faz o Google bloquear a conta
       await prisma.emailConta.update({
         where: { id: conta.id },
@@ -146,7 +170,8 @@ async function processarConta(conta: {
       console.warn(`[EmailAutomacao] Conta ${conta.id} pausada: credencial recusada.`);
       return;
     }
-    console.error(`[EmailAutomacao] Conta ${conta.id}: falha no ciclo (${err instanceof Error ? err.message : 'desconhecida'}).`);
+    // Queda/oscilação não zera a contagem de recusas: só um login que deu certo zera
+    console.error(`[EmailAutomacao] Conta ${conta.id}: falha no ciclo (${err instanceof Error ? err.message : 'desconhecida'})${motivo(err)}.`);
   }
 }
 
