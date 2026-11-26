@@ -2634,6 +2634,10 @@
                             nome: this.quickRegister.clientName,
                             telefone: this.quickRegister.clientPhone || null
                         };
+                        // Cliente já cadastrado (escolhido na busca): telefone digitado vai para o cadastro dele
+                        if (orderData.clienteId && (this.quickRegister.clientPhone || '').trim()) {
+                            orderData.telefoneCliente = this.quickRegister.clientPhone.trim();
+                        }
                         orderData.novoVeiculo = {
                             placa: this.semPlaca ? `SEM-PLACA-${Date.now()}` : this.quickRegister.vehiclePlate.toUpperCase(),
                             modelo: this.quickRegister.vehicleModel || null,
@@ -2645,6 +2649,8 @@
                         const response = await window.api.createOrdem(orderData);
                         this.createdOrderNumber = response.ordem?.numeroOrdem || response.numeroOrdem || '?';
                         await this.salvarVistoriaDaOrdem(response);
+                        if (response?.telefoneCliente === 'salvo') showToast('Telefone salvo no cadastro do cliente.', 'success');
+                        else if (response?.telefoneCliente === 'duplicado') showToast('Ordem criada, mas o telefone já está em outro cliente — não foi salvo neste.', 'error');
                         this.showSuccessModal = true;
                         showToast(`Ordem #${this.createdOrderNumber} criada com sucesso!`, 'success');
                         setTimeout(() => {

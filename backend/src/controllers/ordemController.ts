@@ -66,7 +66,7 @@ export const createOrdem = async (req: EmpresaRequest, res: Response) => {
   const {
     clienteId, novoCliente, veiculoId, novoVeiculo, atualizarVeiculo,
     lavadorId, lavadorIds, itens, forcarCriacao, observacoes,
-    tipoOrdem, itemAvulso
+    tipoOrdem, itemAvulso, telefoneCliente
   } = validation.sanitizedData!;
 
   const isAvulso = tipoOrdem === 'AVULSO';
@@ -83,6 +83,8 @@ export const createOrdem = async (req: EmpresaRequest, res: Response) => {
 
   // Modelo confirmado na tela da ordem: vai para o histórico da placa depois do commit
   let correcaoVeiculo: Correcao | null = null;
+  // Telefone digitado na tela da ordem para um cliente JÁ cadastrado (antes só cliente novo gravava — 26/11/2026)
+  let telefoneSalvo: 'salvo' | 'duplicado' | null = null;
   try {
     // Utiliza uma transação para garantir a atomicidade da operação
     // Aumenta timeout para 30 segundos (padrão é 5s) - transação tem múltiplas queries
@@ -115,6 +117,18 @@ export const createOrdem = async (req: EmpresaRequest, res: Response) => {
             },
           });
           finalClienteId = clienteCriado.id;
+        }
+      }
+
+      // 1b. Cliente já cadastrado + telefone digitado na tela: grava no cadastro (frota não muda por aqui)
+      const foneDigitos = typeof telefoneCliente === 'string' ? telefoneCliente.replace(/\D/g, '') : '';
+      if (clienteId && foneDigitos.length >= 10 && foneDigitos.length <= 13) {
+        const atual = await tx.cliente.findFirst({ where: { id: clienteId, empresaId }, select: { nome: true, telefone: true } });
+        if (atual && !nomeReservadoFrota(atual.nome) && (atual.telefone || '').replace(/\D/g, '') !== foneDigitos) {
+          const fone = String(telefoneCliente).trim().slice(0, 25);
+          const outro = await tx.cliente.findFirst({ where: { empresaId, id: { not: clienteId }, telefone: fone }, select: { id: true } });
+          if (outro) telefoneSalvo = 'duplicado';
+          else { await tx.cliente.update({ where: { id: clienteId }, data: { telefone: fone } }); telefoneSalvo = 'salvo'; }
         }
       }
 
@@ -406,7 +420,7 @@ export const createOrdem = async (req: EmpresaRequest, res: Response) => {
     if (correcaoVeiculo) await registrarConfirmacao(correcaoVeiculo, { empresaId, nome: (req as any).usuarioNome, origem: 'nova_ordem' });
 
     // ✅ Enviar resposta SEM BLOQUEAR
-    res.status(201).json({ message: 'Ordem de serviço criada com sucesso!', ordem: ordemFinal });
+    res.status(201).json({ message: 'Ordem de serviço criada com sucesso!', ordem: ordemFinal, telefoneCliente: telefoneSalvo });
 
     // ✅ OTIMIZAÇÃO: Enviar notificação em background (não bloqueia a resposta)
     setImmediate(async () => {

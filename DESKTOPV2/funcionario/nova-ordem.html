@@ -871,7 +871,7 @@
               nome:      this.formClienteSelecionado.nome,
               modelo:    this.form.modelo.trim(),
               placa:     placaFmt,
-              telefone:  this.formClienteSelecionado.telefone || '',
+              telefone:  this.form.telefone || this.formClienteSelecionado.telefone || '',
               cor:       this.form.cor,
               isNew:     false,
               novoVeiculo: {
@@ -1201,6 +1201,11 @@
             };
           }
 
+          // Cliente já cadastrado: telefone digitado no formulário vai para o cadastro dele
+          if (payload.clienteId && !this.cliente?.isNew && (this.cliente?.telefone || '').trim()) {
+            payload.telefoneCliente = this.cliente.telefone.trim();
+          }
+
           // Cliente existente, novo veículo
           if (this.cliente?.novoVeiculo) {
             payload.veiculoId = null;
@@ -1215,6 +1220,7 @@
             const response = await window.api.createOrdem(payload);
             this.ordemNum = response.ordem?.numeroOrdem || response.numeroOrdem || '?';
             await this.salvarVistoriaDaOrdem(response);
+            this.avisoTelefone(response);
             this.sucesso = true;
 
           } catch (error) {
@@ -1224,6 +1230,7 @@
                   const response = await window.api.createOrdem({ ...payload, forcarCriacao: true });
                   this.ordemNum = response.ordem?.numeroOrdem || response.numeroOrdem || '?';
                   await this.salvarVistoriaDaOrdem(response);
+                  this.avisoTelefone(response);
                   this.sucesso = true;
                 } catch (e2) {
                   showToast(e2?.details || e2?.error || 'Erro ao criar ordem', 'error');
@@ -1235,6 +1242,11 @@
           } finally {
             this.criando = false;
           }
+        },
+
+        avisoTelefone(r) {
+          if (r?.telefoneCliente === 'salvo') showToast('Telefone salvo no cadastro do cliente.', 'success');
+          else if (r?.telefoneCliente === 'duplicado') showToast('Ordem criada, mas o telefone já está em outro cliente — não foi salvo neste.', 'error');
         },
 
         abrirVistoria() {
