@@ -30,9 +30,16 @@ export interface CfgAcomp {
   vistoria: boolean;     // seção de vistoria na nova ordem / detalhe (independe do envio)
 }
 
-export const TPL_LINK_PADRAO = 'Olá, {{nome}}! Aqui é da {{empresa}}.\nSeu veículo {{placa}} está com a gente. Acompanhe o andamento por aqui:\n{{link}}';
-export const TPL_PRONTO_PADRAO = '{{nome}}, seu veículo {{placa}} está pronto para retirada.\nTotal: {{valor}}. Você pode pagar por PIX no mesmo link:\n{{link}}';
-const TPL_PRONTO_SEM_PIX = '{{nome}}, seu veículo {{placa}} está pronto para retirada.\n{{link}}';
+// 27/11/2026: textos mais leves, sem placa — só avisa e manda o link (valor/PIX já aparecem na página).
+export const TPL_LINK_PADRAO = 'Oi, {{nome}}! Recebemos seu {{veiculo}} aqui na {{empresa}}. Acompanhe por aqui:\n{{link}}';
+export const TPL_PRONTO_PADRAO = 'Oi, {{nome}}! Seu {{veiculo}} já está pronto, pode vir buscar.\n{{link}}';
+/** Padrões antigos que ficaram gravados ao salvar Preferências — contam como "padrão" e viram o texto novo. */
+const TPL_ANTIGOS = new Set([
+  'Olá, {{nome}}! Aqui é da {{empresa}}.\nSeu veículo {{placa}} está com a gente. Acompanhe o andamento por aqui:\n{{link}}',
+  '{{nome}}, seu veículo {{placa}} está pronto para retirada.\nTotal: {{valor}}. Você pode pagar por PIX no mesmo link:\n{{link}}',
+]);
+const tplOuPadrao = (t: unknown, padrao: string) =>
+  typeof t === 'string' && t.trim() && !TPL_ANTIGOS.has(t.replace(/\r/g, '')) ? t.slice(0, 600) : padrao;
 
 const PADRAO: CfgAcomp = {
   ativo: false, atraso: 3, avisoPronto: true, mostrarValor: true,
@@ -56,8 +63,8 @@ export function cfgAcomp(config: unknown): CfgAcomp {
     atraso: [0, 3, 5, 10].includes(Number(a.atraso)) ? Number(a.atraso) : PADRAO.atraso,
     avisoPronto: a.avisoPronto !== false,
     mostrarValor: a.mostrarValor !== false,
-    tplLink: typeof a.tplLink === 'string' && a.tplLink.trim() ? a.tplLink.slice(0, 600) : PADRAO.tplLink,
-    tplPronto: typeof a.tplPronto === 'string' && a.tplPronto.trim() ? a.tplPronto.slice(0, 600) : PADRAO.tplPronto,
+    tplLink: tplOuPadrao(a.tplLink, PADRAO.tplLink),
+    tplPronto: tplOuPadrao(a.tplPronto, PADRAO.tplPronto),
     endereco: typeof a.endereco === 'string' ? a.endereco.slice(0, 160) : '',
     horario: typeof a.horario === 'string' ? a.horario.slice(0, 80) : '',
     vistoria: a.vistoria !== false,
@@ -90,10 +97,11 @@ export function linkAcomp(token: string): string {
   return `${base}/v/${token}`;
 }
 
-function preencher(tpl: string, v: { nome: string; empresa: string; placa: string; valor: string; link: string }): string {
+function preencher(tpl: string, v: { nome: string; empresa: string; placa: string; veiculo: string; valor: string; link: string }): string {
   // "Olá, {{nome}}!" sem nome vira "Olá!"
   let t = v.nome ? tpl : tpl.replace(/,\s*\{\{nome\}\}/g, '').replace(/\{\{nome\}\},?\s*/g, '');
   t = t.replace(/\{\{nome\}\}/g, v.nome).replace(/\{\{empresa\}\}/g, v.empresa).replace(/\{\{placa\}\}/g, v.placa)
+       .replace(/\{\{veiculo\}\}/g, v.veiculo)
        .replace(/\{\{valor\}\}/g, v.valor).replace(/\{\{link\}\}/g, v.link);
   t = t.replace(/[ \t]{2,}/g, ' ').trim();
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
@@ -124,7 +132,7 @@ const SELECT_ORDEM = {
   id: true, empresaId: true, clienteId: true, numeroOrdem: true, status: true, tipoOrdem: true, valorTotal: true,
   acompToken: true, acompEnviadoEm: true, acompAbertoEm: true, acompProntoEm: true, vistoria: true,
   cliente: { select: { nome: true, telefone: true } },
-  veiculo: { select: { placa: true } },
+  veiculo: { select: { placa: true, tipoVeiculo: true } },
   empresa: { select: { nome: true, config: true } },
 } as const;
 
@@ -139,15 +147,12 @@ async function foraDoAcomp(o: OrdemAcomp): Promise<string | null> {
 }
 
 async function textoDe(o: OrdemAcomp, origem: 'ACOMP_LINK' | 'ACOMP_PRONTO', cfg: CfgAcomp, token: string): Promise<string> {
-  let tpl = origem === 'ACOMP_LINK' ? cfg.tplLink : cfg.tplPronto;
-  if (origem === 'ACOMP_PRONTO' && tpl === TPL_PRONTO_PADRAO) {
-    const pix = cfg.mostrarValor && !!(await prisma.bankIntegration.findUnique({ where: { empresaId: o.empresaId }, select: { chavePix: true, ativo: true } }).then((b) => b?.ativo && b.chavePix));
-    if (!pix) tpl = TPL_PRONTO_SEM_PIX;
-  }
+  const tpl = origem === 'ACOMP_LINK' ? cfg.tplLink : cfg.tplPronto;
   return preencher(tpl, {
     nome: primeiroNome(o.cliente?.nome),
     empresa: o.empresa.nome,
     placa: o.veiculo?.placa || '',
+    veiculo: o.veiculo?.tipoVeiculo === 'MOTO' ? 'moto' : 'carro',
     valor: cfg.mostrarValor ? brl(o.valorTotal) : '',
     link: linkAcomp(token),
   });

@@ -430,7 +430,7 @@
                                     <textarea id="acompTplPronto" class="form-input" rows="4" maxlength="600" x-model="preferencias.acomp.tplPronto"></textarea>
                                 </div>
                                 <p class="text-sm text-secondary">
-                                    Pode usar: <code x-text="'{{nome}}'"></code> <code x-text="'{{placa}}'"></code> <code x-text="'{{empresa}}'"></code> <code x-text="'{{valor}}'"></code> <code x-text="'{{link}}'"></code>.
+                                    Pode usar: <code x-text="'{{nome}}'"></code> <code x-text="'{{veiculo}}'"></code> <code x-text="'{{placa}}'"></code> <code x-text="'{{empresa}}'"></code> <code x-text="'{{valor}}'"></code> <code x-text="'{{link}}'"></code>.
                                     Textos curtos e sem emoji reduzem o risco de o WhatsApp tratar o número como spam.
                                     <a href="#" @click.prevent="preferencias.acomp.tplLink = ACOMP_TPL_LINK; preferencias.acomp.tplPronto = ACOMP_TPL_PRONTO">Voltar ao texto padrão</a>
                                 </p>
@@ -1168,8 +1168,11 @@
 
     <script>
         // Textos padrão do acompanhamento do veículo (iguais ao backend: acompanhamentoService.ts)
-        const ACOMP_TPL_LINK = 'Olá, {{nome}}! Aqui é da {{empresa}}.\nSeu veículo {{placa}} está com a gente. Acompanhe o andamento por aqui:\n{{link}}';
-        const ACOMP_TPL_PRONTO = '{{nome}}, seu veículo {{placa}} está pronto para retirada.\nTotal: {{valor}}. Você pode pagar por PIX no mesmo link:\n{{link}}';
+        const ACOMP_TPL_LINK = 'Oi, {{nome}}! Recebemos seu {{veiculo}} aqui na {{empresa}}. Acompanhe por aqui:\n{{link}}';
+        const ACOMP_TPL_PRONTO = 'Oi, {{nome}}! Seu {{veiculo}} já está pronto, pode vir buscar.\n{{link}}';
+        // Padrões antigos gravados nas empresas: mostram o texto novo (o backend faz o mesmo)
+        const ACOMP_TPL_ANTIGOS = ['Olá, {{nome}}! Aqui é da {{empresa}}.\nSeu veículo {{placa}} está com a gente. Acompanhe o andamento por aqui:\n{{link}}', '{{nome}}, seu veículo {{placa}} está pronto para retirada.\nTotal: {{valor}}. Você pode pagar por PIX no mesmo link:\n{{link}}'];
+        const acompTpl = (t, padrao) => (t && !ACOMP_TPL_ANTIGOS.includes(t.replace(/\r/g, ''))) ? t : padrao;
     </script>
     <script>
         function configApp() {
@@ -1434,8 +1437,8 @@
                             atraso: [0, 3, 5, 10].includes(Number(ac.atraso)) ? Number(ac.atraso) : 3,
                             avisoPronto: ac.avisoPronto !== false,
                             mostrarValor: ac.mostrarValor !== false,
-                            tplLink: ac.tplLink || ACOMP_TPL_LINK,
-                            tplPronto: ac.tplPronto || ACOMP_TPL_PRONTO,
+                            tplLink: acompTpl(ac.tplLink, ACOMP_TPL_LINK),
+                            tplPronto: acompTpl(ac.tplPronto, ACOMP_TPL_PRONTO),
                             endereco: ac.endereco || '',
                             horario: ac.horario || '',
                             vistoria: ac.vistoria !== false
