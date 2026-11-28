@@ -83,10 +83,13 @@ export async function confirmar(req: Req, res: Response) {
       const p = o?.frotaPedido as Pedido | null;
       if (!o || !p) { resultados.push({ id, ok: false, erro: 'Não está mais esperando confirmação.' }); continue; }
       const quem = [p.porNome, req.usuarioNome ? `confirmado por ${req.usuarioNome}` : null].filter(Boolean).join(' · ').slice(0, 190);
+      // A ordem conta no dia em que a equipe finalizou (p.em), não no dia da confirmação
+      const em = p.em ? new Date(p.em) : null;
+      const dataFimFrota = em && !isNaN(em.getTime()) && em.getTime() <= Date.now() ? em : undefined;
       // Limite de desconto já foi checado contra quem pediu; aqui roda sem subconta para não barrar de novo
       const r2 = Object.assign(Object.create(req), {
         params: { id }, body: p.body, empresaId: req.empresaId, subaccountId: undefined,
-        confirmandoFrota: true, finalizadoPorFrota: quem || null,
+        confirmandoFrota: true, finalizadoPorFrota: quem || null, dataFimFrota,
       });
       const resp = respostaFalsa();
       await finalizarOrdem(r2 as any, resp);

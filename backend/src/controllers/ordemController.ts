@@ -1792,7 +1792,9 @@ export const finalizarOrdem = async (req: EmpresaRequest, res: Response) => {
         where: { id },
         data: {
           status: 'FINALIZADO',
-          dataFim: new Date(),
+          // Confirmação de frota: a ordem fica no dia em que a equipe finalizou (pedido.em);
+          // pagamento/caixa seguem no dia da confirmação (decisão do dono, 28/11/2026).
+          dataFim: (req as any).dataFimFrota instanceof Date ? (req as any).dataFimFrota : new Date(),
           valorTotal: valorFinal,
           desconto,
           comissao: comissaoCalculada,
