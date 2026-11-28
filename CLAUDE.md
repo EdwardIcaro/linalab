@@ -28,12 +28,12 @@ Guia para o Claude Code ao trabalhar neste repositório.
 ## Deploy & Produção
 
 - **Frontend**: Vercel — auto-deploy ao push no GitHub. **Atualiza imediatamente a qualquer hora.**
-- **Backend**: Railway — auto-deploy ao push no GitHub. ⚠️ **Railway free tier**: deploys bloqueados das **9h às 21h (horário de Brasília)**. Só funciona entre **21h–9h**.
+- **Backend**: Railway — auto-deploy ao push no GitHub. Plano **Hobby** desde 23/11/2026: deploy a **qualquer hora** (a trava 9h–21h era do free tier). Confirmar pelo `GET /health` → campo `commit`.
 - **Bot WhatsApp**: PC local — gerenciado via PM2 + **ngrok** (túnel público). **Não reinicia com deploys do backend.** Porta 3000.
 - Toda mudança requer `git commit + push` para ser testada em produção.
 
 > **Regra prática**: mudanças **só de frontend** (HTML/CSS/JS em `/DESKTOPV2`) são imediatas no Vercel.
-> Mudanças de **backend** (controllers, rotas, services) só entram em produção a partir das **21h BRT**.
+> Mudanças de **backend** (controllers, rotas, services) sobem no Railway logo após o push (~2-4 min).
 > Mudanças no **bot** (`/bot`) precisam de `pnpm build && pm2 restart lina-bot` no PC local.
 
 ---
