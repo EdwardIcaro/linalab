@@ -8,19 +8,21 @@ import { botSend, botGetStatus } from './botServiceClient';
 import { getTodayFixedRangeBRT, getTodayRangeBRT, getTodayStrBRT, getWeekRangeBRT } from '../utils/dateUtils';
 import { faturamentoBrutoPorLavador } from '../utils/faturamentoLavador';
 import { modoDeAviso, configDoAgrupamento, registrarAlteracaoPagina } from './lavadorAvisoService';
+import { comissoesEmAberto, montarCorpoComissoes } from './comissaoAbertaService';
 
 // Evita reenvio do resumo se o bot estava offline e o cron de retry disparou (20h/20h30/22h).
 // PRECISA ser durável (banco, não memória): um deploy do backend nessa janela reinicia o
 // processo e apagaria uma trava em memória — foi o que causou o resumo diário duplicado em
 // 16/09/2026 (deploy 21:45, retry 22h). Ver NotificacaoEnviada no schema.
-async function jaFoiEnviado(empresaId: string, tipo: 'RESUMO_DIARIO' | 'RESUMO_SEMANAL', chave: string): Promise<boolean> {
+type TipoDedup = 'RESUMO_DIARIO' | 'RESUMO_SEMANAL' | 'COMISSAO_SABADO';
+async function jaFoiEnviado(empresaId: string, tipo: TipoDedup, chave: string): Promise<boolean> {
   const existe = await (prisma as any).notificacaoEnviada.findUnique({
     where: { empresaId_tipo_chave: { empresaId, tipo, chave } },
     select: { id: true },
   });
   return !!existe;
 }
-async function marcarEnviado(empresaId: string, tipo: 'RESUMO_DIARIO' | 'RESUMO_SEMANAL', chave: string): Promise<void> {
+async function marcarEnviado(empresaId: string, tipo: TipoDedup, chave: string): Promise<void> {
   await (prisma as any).notificacaoEnviada.upsert({
     where: { empresaId_tipo_chave: { empresaId, tipo, chave } },
     create: { empresaId, tipo, chave },
@@ -36,6 +38,7 @@ type NotifKey =
   | 'ordemCancelada'
   | 'resumoDiario'
   | 'resumoSemanal'
+  | 'comissaoSabado'
   | 'alertaCaixaAberto'
   | 'ordemParada'
   | 'saidaRegistrada'
@@ -55,6 +58,7 @@ const DEFAULTS: NotifPrefs = {
   ordemCancelada:     false,
   resumoDiario:       true,
   resumoSemanal:      true,
+  comissaoSabado:     true,
   alertaCaixaAberto:  true,
   ordemParada:        false,
   ordemParadaHoras:   2,
@@ -95,8 +99,17 @@ function permissionNotifEnabled(empresa: { notificationPreferences: any }, permi
   const roles = getNotifPrefsObj(empresa).whatsappRoles ?? {};
   const notifs = roles[permission]?.notifs;
   if (!Array.isArray(notifs)) return true;
-  return notifs.includes(notifKey);
+  if (notifs.includes(notifKey)) return true;
+  // Aviso criado depois que o cargo já tinha sido configurado: a lista salva não o conhece,
+  // então ausência não é "desligado". Só vale como desligado se a tela já o mostrou
+  // (a tela grava em `vistos` todos os avisos exibidos ao salvar).
+  if (AVISOS_LIGADOS_POR_PADRAO.has(notifKey)) {
+    const vistos = roles[permission]?.vistos;
+    return !(Array.isArray(vistos) && vistos.includes(notifKey));
+  }
+  return false;
 }
+const AVISOS_LIGADOS_POR_PADRAO = new Set(['comissaoSabado']);
 
 export function getDefaultPrefs(): NotifPrefs { return { ...DEFAULTS }; }
 
@@ -734,6 +747,65 @@ export async function cronResumoSemanal(): Promise<void> {
       await marcarEnviado(empresa.id, 'RESUMO_SEMANAL', getTodayStrBRT());
     } catch (e) {
       console.error(`[Notif Resumo Semanal] empresa ${empresa.id}:`, e);
+    }
+  }
+
+  await sendAdminBlocks(adminBlocos);
+}
+
+// ─── Comissões em aberto: sábado 13h e 18h ──────────────────────────────────
+// Para dono (WhatsApp admin), Financeiro (ver_financeiro) e gerentes (gerenciar_funcionarios).
+// Cada horário tem sua trava no banco (chave "AAAA-MM-DD-13h" / "-18h"): o retry de 30 min
+// cobre bot offline sem duplicar, e um deploy no meio não reenvia.
+const PERMISSOES_COMISSAO = ['ver_financeiro', 'gerenciar_funcionarios'];
+
+export async function cronComissoesSabado(horario: '13h' | '18h'): Promise<void> {
+  try { const s = await botGetStatus(); if (s.status !== 'connected') return; } catch { return; }
+
+  const empresas = await prisma.empresa.findMany({
+    where: { ativo: true },
+    select: { id: true, nome: true, notificationPreferences: true },
+  });
+
+  const chave = `${getTodayStrBRT()}-${horario}`;
+  const titulo = horario === '13h' ? 'Comissões em aberto' : 'Comissões em aberto (lembrete da tarde)';
+  const adminBlocos: AdminBloco[] = [];
+
+  for (const empresa of empresas) {
+    if (!prefs(empresa).comissaoSabado) continue;
+    if (await jaFoiEnviado(empresa.id, 'COMISSAO_SABADO', chave)) continue;
+    try {
+      const corpo = montarCorpoComissoes(await comissoesEmAberto(empresa.id));
+      if (!corpo) { await marcarEnviado(empresa.id, 'COMISSAO_SABADO', chave); continue; }
+
+      adminBlocos.push({
+        empresaId:    empresa.id,
+        empresaNome:  empresa.nome,
+        notifKey:     'comissaoSabado',
+        corpo,
+        headerSingle: `💸 *${titulo}*\n━━━━━━━━━━━━━━━\n`,
+        headerMulti:  (nome) => `💸 *${titulo} — ${nome}*\n━━━━━━━━━━━━━━━\n`,
+      });
+
+      // Financeiro + gerentes: uma mensagem por pessoa, mesmo que o cargo tenha as duas permissões
+      const perms = PERMISSOES_COMISSAO.filter(p => permissionNotifEnabled(empresa, p, 'comissaoSabado'));
+      if (perms.length > 0) {
+        const botUsers = await (prisma.whatsappBotUser as any).findMany({
+          where: {
+            empresaId: empresa.id, ativo: true, jid: { not: null }, subaccountId: { not: null },
+            subaccount: { roleInt: { permissoes: { some: { name: { in: perms } } } } },
+          },
+          select: { jid: true },
+        }) as Array<{ jid: string | null }>;
+        const msg = `💸 *${titulo} — ${empresa.nome}*\n━━━━━━━━━━━━━━━\n${corpo}`;
+        for (const jid of new Set(botUsers.map(u => u.jid).filter(Boolean) as string[])) {
+          try { await botSend(jid, msg, { empresaId: empresa.id, tipo: 'comissaoSabado' }); }
+          catch (e) { console.error(`[Notif Comissão Sábado] envio ${jid}:`, e); }
+        }
+      }
+      await marcarEnviado(empresa.id, 'COMISSAO_SABADO', chave);
+    } catch (e) {
+      console.error(`[Notif Comissão Sábado] empresa ${empresa.id}:`, e);
     }
   }
 

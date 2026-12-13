@@ -54,7 +54,7 @@ import { apenasDono } from './controllers/solicitacaoController';
 import prisma from './db'; // Importa a instância do Prisma
 import { chaveConfigurada } from './utils/credCrypto';
 import { subscriptionService } from './services/subscriptionService';
-import { cronResumoDiario, cronAlertaCaixaAberto, cronOrdensParadas, cronResumoSemanal } from './services/whatsappNotificationService';
+import { cronResumoDiario, cronAlertaCaixaAberto, cronOrdensParadas, cronResumoSemanal, cronComissoesSabado } from './services/whatsappNotificationService';
 import { cronResumoFrotaPendente } from './controllers/frotaConfirmacaoController';
 import { fecharBancoHorasDiario } from './services/bancoHorasService';
 import { rodarPontoPendente } from './services/dpEncerramentoService';
@@ -287,6 +287,12 @@ cron.schedule('0 11 * * *', () => { cronLembreteContasPagar(); }, { timezone: "A
 // WhatsApp: Resumo semanal aos sábados às 19h (+ retry às 19:30 caso bot esteja offline)
 cron.schedule('0 19 * * 6',  () => { cronResumoSemanal(); }, { timezone: "America/Sao_Paulo" });
 cron.schedule('30 19 * * 6', () => { cronResumoSemanal(); }, { timezone: "America/Sao_Paulo" });
+
+// WhatsApp: Comissões em aberto aos sábados às 13h e 18h (+ retry 30 min depois; trava por horário no banco)
+cron.schedule('0 13 * * 6',  () => { cronComissoesSabado('13h'); }, { timezone: "America/Sao_Paulo" });
+cron.schedule('30 13 * * 6', () => { cronComissoesSabado('13h'); }, { timezone: "America/Sao_Paulo" });
+cron.schedule('0 18 * * 6',  () => { cronComissoesSabado('18h'); }, { timezone: "America/Sao_Paulo" });
+cron.schedule('30 18 * * 6', () => { cronComissoesSabado('18h'); }, { timezone: "America/Sao_Paulo" });
 
 // WhatsApp: Alerta de caixa aberto às 21h
 cron.schedule('0 21 * * *', () => {

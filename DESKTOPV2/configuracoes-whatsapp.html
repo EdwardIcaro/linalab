@@ -567,6 +567,20 @@
                     <div class="notif-row">
                         <div class="notif-info">
                             <div class="notif-title">
+                                💸 Comissões em aberto (sáb 13h e 18h)
+                                <span class="notif-badge-default">padrão: ativo</span>
+                            </div>
+                            <div class="notif-desc">Quanto cada funcionário tem de comissão a pagar, e quantas ordens ainda abertas vão entrar quando finalizarem. Vai para o dono, Financeiro e Equipe (gerentes).</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="notif_comissaoSabado">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="notif-row">
+                        <div class="notif-info">
+                            <div class="notif-title">
                                 🕙 Alerta de caixa aberto (21h)
                                 <span class="notif-badge-default">padrão: ativo</span>
                             </div>
@@ -1361,6 +1375,7 @@
             ordemParada:       false,
             resumoDiario:      true,
             resumoSemanal:     true,
+            comissaoSabado:    true,
             alertaCaixaAberto: true,
             saidaRegistrada:   false,
             comissaoFechada:   false,
@@ -1546,6 +1561,7 @@
                 notifs: [
                     { key: 'resumoDiario',      label: '📊 Resumo diário (20h)' },
                     { key: 'resumoSemanal',     label: '📅 Resumo semanal (sáb 19h)' },
+                    { key: 'comissaoSabado',    label: '💸 Comissões em aberto (sáb 13h e 18h)' },
                     { key: 'alertaCaixaAberto', label: '🕙 Alerta de caixa aberto' },
                 ],
             },
@@ -1564,7 +1580,9 @@
             {
                 key: 'gerenciar_funcionarios', label: '🧑‍🤝‍🧑 Equipe',
                 commands: ['equipe / funcionários / lavadores'],
-                notifs: [],
+                notifs: [
+                    { key: 'comissaoSabado', label: '💸 Comissões em aberto, como gerente (sáb 13h e 18h)' },
+                ],
             },
             {
                 key: 'ver_data_point_equipe', label: '⏰ Data Point',
@@ -1575,6 +1593,10 @@
                 ],
             },
         ];
+
+        // Avisos criados depois que muitos cargos já estavam configurados: ligados por padrão
+        // (espelha AVISOS_LIGADOS_POR_PADRAO em whatsappNotificationService.ts)
+        const AVISOS_LIGADOS_POR_PADRAO = ['comissaoSabado'];
 
         // Comandos do bot disponíveis para lavadores (independente das permissões do painel)
         const LAVADOR_COMMAND_DEFS = [
@@ -1758,8 +1780,12 @@
                 for (const def of permsComNotif) {
                     const saved = rolesConfig[def.key]?.notifs;
                     const notifs = Array.isArray(saved) ? saved : def.notifs.map(n => n.key); // default = todas habilitadas
+                    const vistos = rolesConfig[def.key]?.vistos;
                     for (const n of def.notifs) {
-                        const checked = notifs.includes(n.key) ? 'checked' : '';
+                        // Aviso novo que a config salva ainda não conhecia nasce ligado (igual ao backend)
+                        const novo = Array.isArray(saved) && AVISOS_LIGADOS_POR_PADRAO.includes(n.key)
+                            && !(Array.isArray(vistos) && vistos.includes(n.key));
+                        const checked = (notifs.includes(n.key) || novo) ? 'checked' : '';
                         html += `<label class="perm-item">
                             <input type="checkbox" data-perm="${def.key}" data-notif="${n.key}" ${checked}>
                             ${n.label}
@@ -1790,13 +1816,15 @@
             cargo.botFeatures = features;
 
             const porPermissao = {};
+            const vistosPorPermissao = {};
             document.querySelectorAll('#rolePermContent [data-notif]').forEach(el => {
                 const perm = el.dataset.perm;
-                if (!porPermissao[perm]) porPermissao[perm] = [];
+                if (!porPermissao[perm]) { porPermissao[perm] = []; vistosPorPermissao[perm] = []; }
+                vistosPorPermissao[perm].push(el.dataset.notif);
                 if (el.checked) porPermissao[perm].push(el.dataset.notif);
             });
             for (const perm of Object.keys(porPermissao)) {
-                rolesConfig[perm] = { ...(rolesConfig[perm] || {}), notifs: porPermissao[perm] };
+                rolesConfig[perm] = { ...(rolesConfig[perm] || {}), notifs: porPermissao[perm], vistos: vistosPorPermissao[perm] };
             }
         }
 
