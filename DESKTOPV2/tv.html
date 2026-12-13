@@ -38,7 +38,7 @@
   .tocando b { color: var(--texto); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tocando .txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .tocando .txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .extras { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .extras { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 20px; }
   .pilula.yt-btn { color: #ff4e45; }
   .entrada { width: 100%; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
     border-radius: 14px; padding: 14px; font: inherit; font-size: 16px; user-select: text; }
@@ -76,7 +76,6 @@
   .redondo.mic { color: #35c2f0; }
   .redondo.mic.ouvindo { background: #35c2f0; color: #06222c; box-shadow: 0 0 0 6px rgba(53,194,240,.25); }
   .redondo.play:active, .redondo.play.apertado { background: #e88d10; }
-  .volume { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 20px; }
   .pilula { height: 52px; border-radius: 26px; }
 
   .apps-titulo { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--suave); margin: 24px 2px 10px; }
@@ -108,6 +107,31 @@
   .btn.perigo { background: rgba(255,93,93,.14); color: var(--erro); }
   .btn.largo { width: 100%; justify-content: center; padding: 13px; }
   .vazio { font-size: 13px; color: var(--suave); padding: 6px 2px; }
+  .aparelho { font-size: 11px; color: var(--suave); margin: 8px 2px 0; line-height: 1.6; }
+  .aparelho .alerta { color: var(--aviso); }
+  .titulo-secao { display: flex; align-items: center; justify-content: space-between; }
+  .titulo-secao .btn { padding: 6px 12px; font-size: 12px; }
+  .auto { background: var(--tecla); border-radius: 16px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
+  .auto + .auto { margin-top: 8px; }
+  .auto.off { opacity: .5; }
+  .auto .hora { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 58px; }
+  .auto .txt { flex: 1; min-width: 0; }
+  .auto .t1 { font-size: 13px; font-weight: 600; }
+  .auto .t2, .auto .t3 { font-size: 11px; color: var(--suave); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chave { width: 40px; height: 24px; border-radius: 12px; background: var(--tecla-ativa); position: relative; flex: none; padding: 0; }
+  .chave::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--suave); transition: transform .15s, background .15s; }
+  .chave.on { background: rgba(62,207,142,.3); }
+  .chave.on::after { transform: translateX(16px); background: var(--ok); }
+  .remover { width: 30px; height: 30px; border-radius: 50%; background: transparent; color: var(--suave); flex: none; }
+  .remover svg { width: 16px; height: 16px; }
+  .form-auto { background: var(--tecla); border-radius: 16px; padding: 14px; margin-top: 8px; display: grid; gap: 10px; }
+  .form-auto[hidden] { display: none; }
+  .form-auto .linha2 { display: grid; grid-template-columns: 110px 1fr; gap: 8px; }
+  .form-auto input, .form-auto select { background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
+    border-radius: 12px; padding: 10px; font: inherit; font-size: 14px; min-width: 0; width: 100%; }
+  .dias { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .dias button { height: 34px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--bg); color: var(--suave); }
+  .dias button.on { background: var(--destaque); color: #1a1205; }
   .pin { display: flex; gap: 8px; margin-top: 10px; }
   .pin input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
     border-radius: 12px; padding: 12px; font: inherit; font-size: 20px; letter-spacing: .3em; text-align: center; }
@@ -177,15 +201,6 @@
         <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
     </div>
 
-    <div class="volume">
-      <button class="pilula" data-t="volume_down" data-repete aria-label="Volume menos">
-        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5"/></svg></button>
-      <button class="pilula" data-t="mute" aria-label="Mudo">
-        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></svg></button>
-      <button class="pilula" data-t="volume_up" data-repete aria-label="Volume mais">
-        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
-    </div>
-
     <div class="extras">
       <button class="pilula" id="abrirTeclado" aria-label="Digitar na TV" title="Digitar na TV">
         <svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/></svg></button>
@@ -205,6 +220,24 @@
 
   <div class="secao">Conectado agora</div>
   <div id="atual"></div>
+  <div class="aparelho" id="aparelho" hidden></div>
+
+  <div class="secao titulo-secao"><span>Automações</span><button class="btn" id="novaAuto" type="button">+ Nova</button></div>
+  <div id="autos"></div>
+  <form class="form-auto" id="formAuto" hidden autocomplete="off">
+    <div class="linha2">
+      <input type="time" id="autoHora" value="23:00" required aria-label="Horário">
+      <select id="autoAcao" aria-label="O que fazer">
+        <option value="dormir_se_parado">Apagar se nada tocando</option>
+        <option value="dormir">Apagar</option>
+        <option value="acordar">Ligar</option>
+      </select>
+    </div>
+    <select id="autoApp" hidden aria-label="App para abrir"><option value="">Só ligar (sem abrir app)</option></select>
+    <div class="dias" id="autoDias" role="group" aria-label="Dias da semana"></div>
+    <div class="acoes"><button type="button" class="btn" id="cancelarAuto">Cancelar</button><button type="submit" class="btn primario">Salvar</button></div>
+  </form>
+  <div class="msg" id="autoMsg" role="status"></div>
 
   <div class="secao">Fire TVs na rede de casa</div>
   <button class="btn largo" id="btnProcurar">
@@ -445,7 +478,7 @@
 
   const atalhos = {
     ArrowUp: 'dpad_up', ArrowDown: 'dpad_down', ArrowLeft: 'dpad_left', ArrowRight: 'dpad_right',
-    Enter: 'select', Escape: 'back', Backspace: 'back', h: 'home', m: 'menu', '+': 'volume_up', '=': 'volume_up', '-': 'volume_down',
+    Enter: 'select', Escape: 'back', Backspace: 'back', h: 'home', m: 'menu',
   };
   document.addEventListener('keydown', (e) => {
     if (algumaAberta()) { if (e.key === 'Escape') fecharFolhas(); return; }
@@ -468,6 +501,8 @@
     const caixa = $('apps');
     try {
       const lista = await chamar('apps');
+      appsCache = Array.isArray(lista) ? lista.slice() : [];
+      if (ultimasAutos) desenharAutos(ultimasAutos); // nomes dos apps nas automações
       if (!Array.isArray(lista) || !lista.length) throw new Error('vazio');
       const ordem = (a) => { const i = FAVORITOS.indexOf(a.id); return i < 0 ? 99 : i; };
       lista.sort((a, b) => ordem(a) - ordem(b));
@@ -495,7 +530,108 @@
   }
 
   // ── painel de conexão ────────────────────────────────────────────────────
-  function abrirPainel() { abrirFolha('folha'); }
+  function abrirPainel() { abrirFolha('folha'); if (conectada) { carregarAparelho(); carregarAutos(); } }
+
+  // status discreto do aparelho
+  async function carregarAparelho() {
+    const el = $('aparelho');
+    try {
+      const s = await chamar('saude');
+      const partes = [];
+      if (s.sistema) partes.push(s.sistema);
+      if (s.ligadoHa) partes.push(`ligado há ${s.ligadoHa}`);
+      el.replaceChildren(document.createTextNode(partes.join(' · ')));
+      if (s.armazenamento) {
+        const a = s.armazenamento;
+        const span = document.createElement('span');
+        span.textContent = `${a.livreGb.toLocaleString('pt-BR')} GB livres de ${a.totalGb.toLocaleString('pt-BR')} GB`;
+        if (a.usoPct >= 90) span.className = 'alerta';
+        el.append(document.createElement('br'), span);
+      }
+      if (s.wifi) el.append(` · Wi-Fi ${s.wifi.sinal}${s.wifi.mbps ? ` (${s.wifi.mbps} Mbps)` : ''}`);
+      el.hidden = !partes.length && !s.armazenamento && !s.wifi;
+    } catch { el.hidden = true; }
+  }
+
+  // automações por horário
+  let appsCache = [];
+  let ultimasAutos = null;
+  const NOMES_DIAS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  const ROTULO_ACAO = { dormir_se_parado: 'Apagar se nada tocando', dormir: 'Apagar', acordar: 'Ligar' };
+  const DIAS_LONGOS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  function descreverDias(d) {
+    if (d.length === 7) return 'todo dia';
+    if (d.join() === '1,2,3,4,5') return 'seg a sex';
+    if (d.join() === '0,6') return 'fim de semana';
+    return d.map((x) => DIAS_LONGOS[x]).join(', ');
+  }
+  function desenharAutos(lista) {
+    ultimasAutos = lista;
+    const caixa = $('autos');
+    caixa.replaceChildren();
+    if (!lista.length) { const v = document.createElement('div'); v.className = 'vazio'; v.textContent = 'Nenhuma automação.'; caixa.append(v); return; }
+    for (const a of lista) {
+      const c = document.createElement('div'); c.className = 'auto' + (a.ativo ? '' : ' off');
+      const h = document.createElement('div'); h.className = 'hora'; h.textContent = a.hora;
+      const t = document.createElement('div'); t.className = 'txt';
+      const t1 = document.createElement('div'); t1.className = 't1';
+      const app = a.appId ? ((appsCache.find((x) => x.id === a.appId) || {}).nome || 'app') : '';
+      t1.textContent = ROTULO_ACAO[a.acao] + (app ? ` e abrir ${app.split(/[\s:–-]/)[0]}` : '');
+      const t2 = document.createElement('div'); t2.className = 't2'; t2.textContent = descreverDias(a.dias);
+      t.append(t1, t2);
+      if (a.ultimoResultado) { const t3 = document.createElement('div'); t3.className = 't3'; t3.textContent = 'Última: ' + a.ultimoResultado; t.append(t3); }
+      const chave = document.createElement('button'); chave.type = 'button';
+      chave.className = 'chave' + (a.ativo ? ' on' : ''); chave.setAttribute('role', 'switch');
+      chave.setAttribute('aria-checked', String(a.ativo)); chave.setAttribute('aria-label', `Automação das ${a.hora} ${a.ativo ? 'ligada' : 'desligada'}`);
+      chave.onclick = () => acaoAuto('alternarAutomacao', { id: a.id, ativo: !a.ativo });
+      const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'remover'; rm.setAttribute('aria-label', `Remover automação das ${a.hora}`);
+      rm.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      rm.onclick = () => { if (window.confirm(`Remover a automação das ${a.hora}?`)) acaoAuto('removerAutomacao', { id: a.id }); };
+      c.append(h, t, chave, rm);
+      caixa.append(c);
+    }
+  }
+  async function carregarAutos() {
+    try { desenharAutos(await chamar('automacoes')); } catch (e) { msgEm('autoMsg', e.message, 'erro'); }
+  }
+  async function acaoAuto(acao, args) {
+    msgEm('autoMsg', '');
+    try { desenharAutos(await chamar(acao, args)); return true; }
+    catch (e) { msgEm('autoMsg', e.message, 'erro'); return false; }
+  }
+
+  let diasEscolhidos = new Set([0, 1, 2, 3, 4, 5, 6]);
+  function desenharDias() {
+    const caixa = $('autoDias'); caixa.replaceChildren();
+    NOMES_DIAS.forEach((n, i) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = n;
+      b.className = diasEscolhidos.has(i) ? 'on' : ''; b.setAttribute('aria-pressed', String(diasEscolhidos.has(i)));
+      b.setAttribute('aria-label', DIAS_LONGOS[i]);
+      b.onclick = () => { diasEscolhidos.has(i) ? diasEscolhidos.delete(i) : diasEscolhidos.add(i); desenharDias(); };
+      caixa.append(b);
+    });
+  }
+  function preencherApps() {
+    const sel = $('autoApp');
+    sel.replaceChildren(new Option('Só ligar (sem abrir app)', ''));
+    appsCache.forEach((a) => sel.append(new Option(a.nome, a.id)));
+  }
+  $('autoAcao').onchange = () => { $('autoApp').hidden = $('autoAcao').value !== 'acordar'; };
+  $('novaAuto').onclick = () => {
+    diasEscolhidos = new Set([0, 1, 2, 3, 4, 5, 6]); desenharDias(); preencherApps();
+    $('autoAcao').value = 'dormir_se_parado'; $('autoApp').hidden = true; $('autoHora').value = '23:00';
+    $('formAuto').hidden = false; $('novaAuto').hidden = true; msgEm('autoMsg', '');
+  };
+  $('cancelarAuto').onclick = () => { $('formAuto').hidden = true; $('novaAuto').hidden = false; };
+  $('formAuto').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const acao = $('autoAcao').value;
+    const ok = await acaoAuto('salvarAutomacao', {
+      hora: $('autoHora').value, acao, dias: [...diasEscolhidos],
+      appId: acao === 'acordar' ? $('autoApp').value || undefined : undefined,
+    });
+    if (ok) { $('formAuto').hidden = true; $('novaAuto').hidden = false; msgEm('autoMsg', 'Automação salva.', 'ok'); }
+  });
   function fecharPainel() { fecharFolhas(); }
   $('abrirPainel1').onclick = abrirPainel;
   $('abrirPainel2').onclick = abrirPainel;

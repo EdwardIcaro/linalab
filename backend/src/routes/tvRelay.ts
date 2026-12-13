@@ -12,7 +12,8 @@ import crypto from 'crypto';
  * Estado só em memória — uma instância do backend.
  */
 
-const ACOES = new Set(['status', 'tecla', 'midia', 'apps', 'abrir', 'descobrir', 'pedirPin', 'confirmarPin', 'desconectar', 'tocando', 'youtube', 'texto']);
+const ACOES = new Set(['status', 'tecla', 'midia', 'apps', 'abrir', 'descobrir', 'pedirPin', 'confirmarPin', 'desconectar', 'tocando', 'youtube', 'texto',
+  'saude', 'automacoes', 'salvarAutomacao', 'removerAutomacao', 'alternarAutomacao']);
 const TIMEOUT_MS: Record<string, number> = { descobrir: 12_000, pedirPin: 20_000, confirmarPin: 12_000 };
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
 

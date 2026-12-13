@@ -10,6 +10,7 @@
  */
 
 import {
+  saudeTv, listarAutomacoes, salvarAutomacao, removerAutomacao, alternarAutomacao, iniciarAutomacoesTv,
   digitarTexto, oQueEstaTocando, tocarYoutube, idYoutube,
   linkTokenValido, statusTv, enviarTecla, enviarMidia, listarApps, abrirApp,
   descobrirTvs, pedirPin, confirmarPin, desconectarTv,
@@ -38,6 +39,11 @@ async function executar(p: Pedido): Promise<unknown> {
     case 'pedirPin':    await pedirPin(String(a.ip)); return { ok: true };
     case 'confirmarPin':return confirmarPin(String(a.ip), String(a.pin ?? ''));
     case 'desconectar': desconectarTv(); return { ok: true };
+    case 'saude':       return saudeTv();
+    case 'automacoes':  return listarAutomacoes();
+    case 'salvarAutomacao':   return salvarAutomacao(a as any);
+    case 'removerAutomacao':  return removerAutomacao(String(a.id));
+    case 'alternarAutomacao': return alternarAutomacao(String(a.id), !!a.ativo);
     case 'texto':       return { enviado: await digitarTexto(String(a.texto ?? '')) };
     case 'tocando':     return { tocando: await oQueEstaTocando() };
     case 'youtube': {
@@ -115,6 +121,7 @@ async function conectarUmaVez(): Promise<void> {
 let iniciado = false;
 
 export function iniciarRelayTv() {
+  iniciarAutomacoesTv(); // agendador das automações da TV roda junto com o canal
   if (iniciado) return;
   if (!SECRET) {
     console.warn('[TV-Relay] BOT_SECRET ausente — link do controle desativado');

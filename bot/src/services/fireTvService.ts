@@ -30,6 +30,19 @@ interface EstadoTv {
   nome?: string;
   modelo?: string;
   linkToken?: string;
+  automacoes?: Automacao[];
+}
+
+export type AcaoAutomacao = 'dormir_se_parado' | 'dormir' | 'acordar';
+export interface Automacao {
+  id: string;
+  hora: string;          // "HH:MM" (horário de Brasília)
+  dias: number[];        // 0 = domingo … 6 = sábado
+  acao: AcaoAutomacao;
+  appId?: string;        // só em "acordar": app pra abrir depois de ligar
+  ativo: boolean;
+  ultimaExecucao?: string; // "AAAA-MM-DD HH:MM" — evita rodar 2x no mesmo minuto
+  ultimoResultado?: string;
 }
 
 const STORE = process.env.FIRETV_STORE
@@ -169,7 +182,7 @@ function pareada(): { ip: string; token: string } {
 }
 
 export const TECLAS_PERMITIDAS = new Set(['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'select', 'home', 'back',
-  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim', 'apagar', 'enter']);
+  'menu', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim', 'apagar', 'enter']);
 export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'playpause']);
 
 // A API HTTP responde "OK" para volume/energia mas não faz nada (isVolumeControlsSupported:false),
@@ -178,7 +191,7 @@ export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'playpause']);
 // Obs.: o Fire OS não repassa volume pelo HDMI-CEC (no controle físico o volume é infravermelho),
 // e KEYCODE_POWER/SEARCH são ignorados quando injetados. "power" alterna dormir/acordar.
 const TECLAS_ADB: Record<string, number> = {
-  volume_up: 24, volume_down: 25, mute: 164, sleep: 223, wakeup: 224,
+  sleep: 223, wakeup: 224,
   apagar: 67, enter: 66, // teclado: ⌫ e ↵
 };
 const POWER_ALTERNA = 'if dumpsys power | grep -q "Display Power: state=ON"; then input keyevent 223; else input keyevent 224; fi';
@@ -291,6 +304,130 @@ export async function digitarTexto(texto: string): Promise<string> {
   // espaço vira %s (sintaxe do input text); aspas simples protegem o resto no shell
   await shellTv(ip, `input text '${limpo.replace(/ /g, '%s')}'`);
   return limpo;
+}
+
+// ── saúde do aparelho (status discreto no ⚙️ da página) ──────────────────────
+export interface SaudeTv { ligadoHa?: string; armazenamento?: { livreGb: number; totalGb: number; usoPct: number }; wifi?: { rssi: number; sinal: string; mbps?: number }; sistema?: string }
+
+export async function saudeTv(): Promise<SaudeTv> {
+  const { ip } = pareada();
+  const saida = await shellTv(ip, 'cat /proc/uptime; echo @@; df -k /data | tail -1; echo @@; dumpsys wifi | grep -m1 mWifiInfo; echo @@; getprop ro.build.version.name');
+  const [up, df, wifi, sis] = saida.split('@@').map(x => x.trim());
+  const r: SaudeTv = {};
+  const seg = parseFloat(up);
+  if (seg > 0) {
+    const d = Math.floor(seg / 86400), h = Math.floor((seg % 86400) / 3600), m = Math.floor((seg % 3600) / 60);
+    r.ligadoHa = d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : `${m}min`;
+  }
+  const c = df.split(/\s+/); // Filesystem 1K-blocks Used Available Use% Mounted
+  const total = parseInt(c[1], 10), livre = parseInt(c[3], 10);
+  if (total > 0 && livre >= 0) {
+    r.armazenamento = { totalGb: +(total / 1048576).toFixed(1), livreGb: +(livre / 1048576).toFixed(1), usoPct: Math.round((1 - livre / total) * 100) };
+  }
+  const rssi = parseInt((wifi.match(/RSSI:\s*(-?\d+)/) || [])[1], 10);
+  if (!isNaN(rssi)) {
+    const mbps = parseInt((wifi.match(/Link speed:\s*(\d+)/) || [])[1], 10);
+    r.wifi = { rssi, sinal: rssi >= -55 ? 'ótimo' : rssi >= -67 ? 'bom' : rssi >= -75 ? 'fraco' : 'muito fraco', mbps: isNaN(mbps) ? undefined : mbps };
+  }
+  if (sis) r.sistema = sis.split(' (')[0];
+  return r;
+}
+
+// ── automações por horário ───────────────────────────────────────────────────
+const ACOES_AUTO: Record<AcaoAutomacao, string> = {
+  dormir_se_parado: 'Apagar se nada estiver tocando',
+  dormir: 'Apagar',
+  acordar: 'Ligar',
+};
+const MAX_AUTOMACOES = 10;
+
+export function listarAutomacoes(): Automacao[] {
+  return carregar().automacoes ?? [];
+}
+
+export async function salvarAutomacao(a: Partial<Automacao>): Promise<Automacao[]> {
+  const e = carregar();
+  const lista = e.automacoes ?? (e.automacoes = []);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.hora))) throw new Error('Horário inválido.');
+  if (!a.acao || !(a.acao in ACOES_AUTO)) throw new Error('Ação inválida.');
+  const dias = [...new Set((Array.isArray(a.dias) ? a.dias : []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
+  if (!dias.length) throw new Error('Escolha pelo menos um dia.');
+  let appId: string | undefined;
+  if (a.acao === 'acordar' && a.appId) {
+    const apps = await listarApps();
+    if (!apps.some(x => x.id === a.appId)) throw new Error('App não instalado.');
+    appId = String(a.appId);
+  }
+  const existente = a.id ? lista.find(x => x.id === a.id) : undefined;
+  if (!existente && lista.length >= MAX_AUTOMACOES) throw new Error(`Máximo de ${MAX_AUTOMACOES} automações.`);
+  const nova: Automacao = { id: existente?.id ?? crypto.randomBytes(6).toString('hex'), hora: String(a.hora), dias, acao: a.acao as AcaoAutomacao, appId, ativo: a.ativo !== false };
+  if (existente) Object.assign(existente, nova, { ultimaExecucao: undefined }); else lista.push(nova);
+  lista.sort((x, y) => x.hora.localeCompare(y.hora));
+  salvar();
+  return lista;
+}
+
+export function removerAutomacao(id: string): Automacao[] {
+  const e = carregar();
+  e.automacoes = (e.automacoes ?? []).filter(x => x.id !== id);
+  salvar();
+  return e.automacoes;
+}
+
+export function alternarAutomacao(id: string, ativo: boolean): Automacao[] {
+  const a = (carregar().automacoes ?? []).find(x => x.id === id);
+  if (!a) throw new Error('Automação não encontrada.');
+  a.ativo = !!ativo;
+  salvar();
+  return carregar().automacoes!;
+}
+
+async function telaLigada(ip: string): Promise<boolean> {
+  return /Display Power: state=ON/.test(await shellTv(ip, 'dumpsys power | grep -m1 "Display Power"'));
+}
+
+async function executarAutomacao(a: Automacao): Promise<string> {
+  const { ip } = pareada();
+  if (a.acao === 'dormir_se_parado') {
+    if (!(await telaLigada(ip))) return 'já estava apagada';
+    const t = await oQueEstaTocando().catch(() => null);
+    if (t?.estado === 'tocando') return `não apaguei: tocando ${t.app}`;
+    await shellTv(ip, 'input keyevent 223');
+    return 'apagada';
+  }
+  if (a.acao === 'dormir') { await shellTv(ip, 'input keyevent 223'); return 'apagada'; }
+  await shellTv(ip, 'input keyevent 224');
+  if (a.appId) { await espera(2500); await abrirApp(a.appId); return 'ligada e app aberto'; }
+  return 'ligada';
+}
+
+function agoraBrasilia(): { data: string; hora: string; dia: number } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short',
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  const dia = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  return { data: `${p.year}-${p.month}-${p.day}`, hora: `${p.hour}:${p.minute}`, dia };
+}
+
+let agendadorLigado = false;
+export function iniciarAutomacoesTv(): void {
+  if (agendadorLigado) return;
+  agendadorLigado = true;
+  setInterval(async () => {
+    const lista = carregar().automacoes;
+    if (!lista?.length) return;
+    const { data, hora, dia } = agoraBrasilia();
+    const marca = `${data} ${hora}`;
+    for (const a of lista) {
+      if (!a.ativo || a.hora !== hora || !a.dias.includes(dia) || a.ultimaExecucao === marca) continue;
+      a.ultimaExecucao = marca;
+      try { a.ultimoResultado = `${marca.slice(5)}: ${await executarAutomacao(a)}`; }
+      catch (e: any) { a.ultimoResultado = `${marca.slice(5)}: falhou (${e?.message === 'NAO_CONECTADA' ? 'sem TV conectada' : e?.message})`; }
+      console.log(`[FireTV] automação ${a.hora} ${a.acao}: ${a.ultimoResultado}`);
+      salvar();
+    }
+  }, 30_000).unref();
 }
 
 // Imagens que o handler do WhatsApp deve mandar junto com a resposta (chave = remetente)
@@ -466,9 +603,6 @@ const TECLAS: Array<[RegExp, string, string]> = [
   [/^(menu|opcoes)$/,                        'menu',        '☰ Menu'],
   [/^(desliga|desligar|dormir|dorme|sleep)$/,'sleep',       '😴 Desligando'],
   [/^(liga|ligar|acorda|acordar)$/,          'wakeup',      '⏻ Ligando'],
-  [/^(volume\s*\+|aumenta|aumentar|mais alto|vol\s*\+)$/, 'volume_up',   '🔊 Volume +'],
-  [/^(volume\s*-|abaixa|abaixar|mais baixo|vol\s*-)$/,    'volume_down', '🔉 Volume −'],
-  [/^(mudo|muta|mute|silencio)$/,            'mute',        '🔇 Mudo'],
   [/^(retrocede|retroceder|rebobina|rewind)$/, 'rewind',    '⏪'],
   [/^(apaga|apagar|backspace)$/,             'apagar',      '⌫'],
   [/^(enter|pesquisar|buscar)$/,             'enter',       '↵'],
