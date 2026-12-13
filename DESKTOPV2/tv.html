@@ -57,6 +57,8 @@
   .linha { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; justify-items: center; margin-bottom: 14px; }
   .redondo { width: 64px; height: 64px; border-radius: 50%; }
   .redondo.play { background: var(--destaque); color: #1a1205; }
+  .redondo.mic { color: #35c2f0; }
+  .redondo.mic.ouvindo { background: #35c2f0; color: #06222c; box-shadow: 0 0 0 6px rgba(53,194,240,.25); }
   .redondo.play:active, .redondo.play.apertado { background: #e88d10; }
   .volume { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 20px; }
   .pilula { height: 52px; border-radius: 26px; }
@@ -144,8 +146,8 @@
         <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
       <button class="redondo" data-t="home" aria-label="Início" title="Início (H)">
         <svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></button>
-      <button class="redondo" data-t="search" aria-label="Buscar" title="Buscar">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+      <button class="redondo mic" data-voz aria-label="Alexa: segure para falar" title="Alexa (segure para falar)">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></button>
     </div>
 
     <div class="linha">
@@ -290,7 +292,19 @@
     if ('playpause' in btn.dataset) { tocando = !tocando; return enviar('midia', { nome: tocando ? 'play' : 'pause' }); }
   }
 
-  document.querySelectorAll('.area-controle button').forEach((btn) => {
+  // Alexa: segura = ouvindo; solta = fecha
+  const mic = document.querySelector('[data-voz]');
+  let ouvindo = false;
+  const pararVoz = () => { if (!ouvindo) return; ouvindo = false; mic.classList.remove('ouvindo'); enviar('tecla', { nome: 'voz_fim' }); };
+  mic.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!conectada) { abrirPainel(); return; }
+    ouvindo = true; mic.classList.add('ouvindo');
+    enviar('tecla', { nome: 'voz_inicio' });
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, pararVoz));
+
+  document.querySelectorAll('.area-controle button:not([data-voz])').forEach((btn) => {
     let espera, repete;
     const parar = () => { clearTimeout(espera); clearInterval(repete); btn.classList.remove('apertado'); };
     btn.addEventListener('pointerdown', (e) => {

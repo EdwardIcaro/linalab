@@ -169,15 +169,18 @@ function pareada(): { ip: string; token: string } {
 }
 
 export const TECLAS_PERMITIDAS = new Set(['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'select', 'home', 'back',
-  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'search']);
+  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim']);
 export const MIDIA_PERMITIDA = new Set(['play', 'pause']);
 
 // A API HTTP responde "OK" para volume/energia mas não faz nada (isVolumeControlsSupported:false),
 // e não tem busca. Essas teclas vão pelo ADB de rede da TV (porta 5555) — é o que o app original
 // faz no "modo ADB". Requer autorizar o PC uma vez na TV ("Permitir depuração").
+// Obs.: o Fire OS não repassa volume pelo HDMI-CEC (no controle físico o volume é infravermelho),
+// e KEYCODE_POWER/SEARCH são ignorados quando injetados. "power" alterna dormir/acordar.
 const TECLAS_ADB: Record<string, number> = {
-  volume_up: 24, volume_down: 25, mute: 164, power: 26, sleep: 223, wakeup: 224, search: 84,
+  volume_up: 24, volume_down: 25, mute: 164, sleep: 223, wakeup: 224,
 };
+const POWER_ALTERNA = 'if dumpsys power | grep -q "Display Power: state=ON"; then input keyevent 223; else input keyevent 224; fi';
 
 function adb(args: string[]): Promise<string> {
   const exe = process.env.FIRETV_ADB || 'adb';
@@ -189,9 +192,9 @@ function adb(args: string[]): Promise<string> {
   });
 }
 
-async function teclaAdb(ip: string, codigo: number): Promise<Resp> {
+async function teclaAdb(ip: string, codigo: number | 'power'): Promise<Resp> {
   const alvo = `${ip}:5555`;
-  const enviar = () => adb(['-s', alvo, 'shell', 'input', 'keyevent', String(codigo)]);
+  const enviar = () => adb(['-s', alvo, 'shell', codigo === 'power' ? POWER_ALTERNA : `input keyevent ${codigo}`]);
   try {
     await enviar();
   } catch {
@@ -207,7 +210,12 @@ async function teclaAdb(ip: string, codigo: number): Promise<Resp> {
 export async function enviarTecla(nome: string): Promise<Resp> {
   if (!TECLAS_PERMITIDAS.has(nome)) throw new Error('tecla inválida');
   const { ip, token } = pareada();
+  if (nome === 'power') return teclaAdb(ip, 'power');
   if (nome in TECLAS_ADB) return teclaAdb(ip, TECLAS_ADB[nome]);
+  // Microfone da Alexa: abre/fecha a escuta na TV (igual ao botão do app original)
+  if (nome === 'voz_inicio' || nome === 'voz_fim') {
+    return reqAcordando(ip, `/v1/FireTV/voiceCommand?action=${nome === 'voz_inicio' ? 'start' : 'stop'}`, { token });
+  }
   return reqAcordando(ip, `/v1/FireTV?action=${encodeURIComponent(nome)}`, { token });
 }
 
@@ -365,7 +373,6 @@ const TECLAS: Array<[RegExp, string, string]> = [
   [/^(volume\s*\+|aumenta|aumentar|mais alto|vol\s*\+)$/, 'volume_up',   '🔊 Volume +'],
   [/^(volume\s*-|abaixa|abaixar|mais baixo|vol\s*-)$/,    'volume_down', '🔉 Volume −'],
   [/^(mudo|muta|mute|silencio)$/,            'mute',        '🔇 Mudo'],
-  [/^(busca|buscar|pesquisa|pesquisar|lupa)$/, 'search',    '🔍 Busca'],
   [/^(retrocede|retroceder|rebobina|rewind)$/, 'rewind',    '⏪'],
 ];
 const MIDIA: Array<[RegExp, string, string]> = [
@@ -381,7 +388,7 @@ function ajuda(apps: AppTv[]): string {
     '',
     '*Mídia:* tv pausa · tv play',
     '*Navegar:* tv cima/baixo/esquerda/direita (pode pôr número: _tv direita 3_) · tv ok · tv volta · tv home · tv menu',
-    '*Outros:* tv volume + · tv volume - · tv mudo · tv busca · tv desliga · tv liga',
+    '*Outros:* tv volume + · tv volume - · tv mudo · tv desliga · tv liga',
     '*Controle no celular:* tv link · tv novo link _(o antigo para de funcionar)_',
   );
   return linhas.join('\n');
