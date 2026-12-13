@@ -51,6 +51,7 @@ import {
 } from './services/botUserCodeStore';
 
 import { botAuth } from './middleware/botAuth';
+import { iniciarRelayTv } from './services/fireTvRelay';
 import { scheduleCleanupReports } from './cron/cleanupReports';
 import { scheduleRelatorioFinanceiroMensal } from './cron/relatorioFinanceiroMensal';
 import { gerarRelatorioMensal } from './services/relatorioFinanceiroService';
@@ -321,6 +322,7 @@ async function startBot() {
 
     scheduleCleanupReports();
     scheduleRelatorioFinanceiroMensal();
+    iniciarRelayTv(); // link do controle da TV (canal de saída com o backend, sem ngrok)
 
     // Restaurar sessão WhatsApp salva no banco
     console.log('🔄 Restaurando sessão WhatsApp...');

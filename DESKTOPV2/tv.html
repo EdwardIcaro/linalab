@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Controle da TV</title>
+<!-- Link não listado: /tv/<token>. Página isolada — NÃO carrega /api.js. -->
+<style>
+  :root {
+    --bg: #111318; --corpo: #1b1e25; --tecla: #262a33; --tecla-ativa: #333845;
+    --texto: #e8eaf0; --suave: #8a90a0; --destaque: #ff9f1c; --ok: #3ecf8e; --erro: #ff5d5d; --aviso: #f5c542;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; user-select: none; }
+  body { display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+
+  .controle { width: min(340px, 100%); background: var(--corpo); border-radius: 40px;
+    padding: 20px 22px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04); }
+
+  /* cabeçalho: TV conectada */
+  .topo { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .tv-info { flex: 1; min-width: 0; text-align: left; background: none; padding: 6px 8px; border-radius: 14px;
+    display: block; }
+  .tv-nome { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tv-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--suave); margin-top: 2px; }
+  .luz { width: 8px; height: 8px; border-radius: 50%; background: var(--suave); flex: none; transition: background .15s; }
+  .luz.ok { background: var(--ok); } .luz.erro { background: var(--erro); } .luz.aviso { background: var(--aviso); }
+  .engrenagem { width: 44px; height: 44px; border-radius: 50%; flex: none; }
+
+  button { font: inherit; color: inherit; border: 0; background: var(--tecla); cursor: pointer;
+    display: grid; place-items: center; transition: background .08s, transform .08s; }
+  button:active, button.apertado { background: var(--tecla-ativa); transform: scale(.94); }
+  button:focus-visible { outline: 2px solid var(--destaque); outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: default; transform: none; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+
+  .dpad { position: relative; width: 250px; height: 250px; margin: 0 auto 26px;
+    border-radius: 50%; background: var(--tecla); overflow: hidden; }
+  .dpad .seta { position: absolute; background: transparent; border-radius: 0; }
+  .dpad .seta:active, .dpad .seta.apertado { background: rgba(255,255,255,.06); transform: none; }
+  .cima  { top: 0; left: 30%; width: 40%; height: 30%; }
+  .baixo { bottom: 0; left: 30%; width: 40%; height: 30%; }
+  .esq   { left: 0; top: 30%; width: 30%; height: 40%; }
+  .dir   { right: 0; top: 30%; width: 30%; height: 40%; }
+  .dpad .ok { position: absolute; inset: 0; margin: auto; width: 42%; height: 42%; border-radius: 50%;
+    background: var(--corpo); font-weight: 600; letter-spacing: .05em; font-size: 15px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.05); }
+  .dpad .ok:active, .dpad .ok.apertado { background: #22262e; }
+
+  .linha { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; justify-items: center; margin-bottom: 14px; }
+  .redondo { width: 64px; height: 64px; border-radius: 50%; }
+  .redondo.play { background: var(--destaque); color: #1a1205; }
+  .redondo.play:active, .redondo.play.apertado { background: #e88d10; }
+  .volume { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 20px; }
+  .pilula { height: 52px; border-radius: 26px; }
+
+  .apps-titulo { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--suave); margin: 24px 2px 10px; }
+  .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .app { aspect-ratio: 1; border-radius: 16px; overflow: hidden; padding: 0; background: #0c0d10; }
+  .app img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  .app span { font-size: 10px; padding: 4px; text-align: center; color: var(--suave); }
+  .apps-vazio { grid-column: 1 / -1; font-size: 12px; color: var(--suave); text-align: center; padding: 8px 0; }
+
+  .bloqueado .area-controle { opacity: .35; pointer-events: none; }
+
+  /* painel de conexão (folha de baixo) */
+  .fundo { position: fixed; inset: 0; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 10; }
+  .fundo.aberto { opacity: 1; pointer-events: auto; }
+  .folha { position: fixed; left: 50%; bottom: 0; width: min(420px, 100%); transform: translate(-50%, 105%);
+    background: var(--corpo); border-radius: 24px 24px 0 0; padding: 10px 20px max(24px, env(safe-area-inset-bottom));
+    transition: transform .25s ease; z-index: 11; max-height: 85vh; overflow-y: auto; user-select: text; }
+  .folha.aberta { transform: translate(-50%, 0); }
+  .alca { width: 40px; height: 4px; border-radius: 2px; background: var(--tecla-ativa); margin: 0 auto 16px; }
+  .folha h2 { font-size: 16px; margin: 0 0 14px; }
+  .secao { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--suave); margin: 18px 0 8px; }
+  .cartao { background: var(--tecla); border-radius: 16px; padding: 14px; display: flex; align-items: center; gap: 12px; }
+  .cartao + .cartao { margin-top: 8px; }
+  .cartao .txt { flex: 1; min-width: 0; }
+  .cartao .t1 { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cartao .t2 { font-size: 12px; color: var(--suave); margin-top: 2px; }
+  .btn { padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600; display: inline-flex; gap: 6px; align-items: center; }
+  .btn.primario { background: var(--destaque); color: #1a1205; }
+  .btn.perigo { background: rgba(255,93,93,.14); color: var(--erro); }
+  .btn.largo { width: 100%; justify-content: center; padding: 13px; }
+  .vazio { font-size: 13px; color: var(--suave); padding: 6px 2px; }
+  .pin { display: flex; gap: 8px; margin-top: 10px; }
+  .pin input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
+    border-radius: 12px; padding: 12px; font: inherit; font-size: 20px; letter-spacing: .3em; text-align: center; }
+  .pin input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
+  .dica { font-size: 12px; color: var(--suave); margin-top: 8px; line-height: 1.5; }
+  .msg { font-size: 13px; margin-top: 12px; min-height: 18px; }
+  .msg.erro { color: var(--erro); } .msg.ok { color: var(--ok); }
+  .girando { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    animation: gira .7s linear infinite; display: inline-block; }
+  @keyframes gira { to { transform: rotate(360deg); } }
+
+  .invalido { text-align: center; color: var(--suave); padding: 40px 10px; }
+  .invalido strong { display: block; color: var(--texto); font-size: 18px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<main class="controle bloqueado" id="controle" aria-label="Controle remoto do Fire TV">
+  <div class="topo">
+    <button class="tv-info" id="abrirPainel1" aria-label="Ver conexão da TV">
+      <div class="tv-nome" id="tvNome">Controle da TV</div>
+      <div class="tv-status"><span class="luz" id="luz"></span><span id="tvStatus">conectando…</span></div>
+    </button>
+    <button class="engrenagem" id="abrirPainel2" aria-label="Configurar conexão" title="Conexão">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    </button>
+  </div>
+
+  <div class="area-controle">
+    <div class="linha">
+      <button class="redondo" data-t="power" aria-label="Ligar/desligar" title="Ligar/desligar">
+        <svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button>
+      <span></span>
+      <button class="redondo" data-t="menu" aria-label="Menu" title="Menu (M)">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+
+    <div class="dpad">
+      <button class="seta cima" data-t="dpad_up" data-repete aria-label="Cima">
+        <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+      <button class="seta baixo" data-t="dpad_down" data-repete aria-label="Baixo">
+        <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="seta esq" data-t="dpad_left" data-repete aria-label="Esquerda">
+        <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <button class="seta dir" data-t="dpad_right" data-repete aria-label="Direita">
+        <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="ok" data-t="select" aria-label="OK">OK</button>
+    </div>
+
+    <div class="linha">
+      <button class="redondo" data-t="back" aria-label="Voltar" title="Voltar (Esc)">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button class="redondo" data-t="home" aria-label="Início" title="Início (H)">
+        <svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg></button>
+      <button class="redondo" data-m="scan" aria-label="Buscar mídia" title="Buscar">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+    </div>
+
+    <div class="linha">
+      <button class="redondo" data-t="rewind" aria-label="Retroceder" title="Retroceder">
+        <svg viewBox="0 0 24 24"><path d="M11 18 4 12l7-6v12Z"/><path d="M20 18l-7-6 7-6v12Z"/></svg></button>
+      <button class="redondo play" data-playpause aria-label="Play/pausa" title="Play/pausa (Espaço)">
+        <svg viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" fill="currentColor"/></svg></button>
+      <button class="redondo" data-m="pause" aria-label="Pausar" title="Pausar">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+    </div>
+
+    <div class="volume">
+      <button class="pilula" data-t="volume_down" data-repete aria-label="Volume menos">
+        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5"/></svg></button>
+      <button class="pilula" data-t="mute" aria-label="Mudo">
+        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></svg></button>
+      <button class="pilula" data-t="volume_up" data-repete aria-label="Volume mais">
+        <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
+    </div>
+
+    <div class="apps-titulo">Apps</div>
+    <div class="apps" id="apps"><div class="apps-vazio">…</div></div>
+  </div>
+</main>
+
+<div class="fundo" id="fundo"></div>
+<section class="folha" id="folha" role="dialog" aria-modal="true" aria-labelledby="folhaTitulo">
+  <div class="alca"></div>
+  <h2 id="folhaTitulo">Conexão com a TV</h2>
+
+  <div class="secao">Conectado agora</div>
+  <div id="atual"></div>
+
+  <div class="secao">Fire TVs na rede de casa</div>
+  <button class="btn largo" id="btnProcurar">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Procurar Fire TVs
+  </button>
+  <div id="encontradas" style="margin-top:10px"></div>
+  <div id="pinBox" hidden>
+    <div class="dica">Um código apareceu na tela da <b id="pinTvNome">TV</b>. Digite aqui:</div>
+    <div class="pin">
+      <input id="pinInput" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="0000" aria-label="PIN da TV">
+      <button class="btn primario" id="btnConfirmarPin">Conectar</button>
+    </div>
+  </div>
+  <div class="msg" id="folhaMsg" role="status"></div>
+  <div class="dica">A procura e a conexão acontecem pela rede de casa (onde a Lina roda). Você pode estar em qualquer lugar.</div>
+</section>
+
+<script>
+(function () {
+  const TOKEN = (location.pathname.split('/')[2] || '').trim();
+  const $ = (id) => document.getElementById(id);
+  const controle = $('controle');
+
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(TOKEN)) {
+    controle.classList.remove('bloqueado');
+    controle.innerHTML = '<div class="invalido"><strong>Link inválido</strong>Peça um novo link para a Lina.</div>';
+    return;
+  }
+
+  // ── chamada ao backend (via /api da Vercel) ──────────────────────────────
+  async function chamar(acao, args) {
+    const r = await fetch(`/api/tv/${TOKEN}/${acao}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.erro || `Erro ${r.status}`); e.codigo = j.codigo; e.status = r.status; throw e; }
+    return j;
+  }
+
+  // ── cabeçalho / estado ───────────────────────────────────────────────────
+  let conectada = false;
+  function cabecalho(nome, texto, tipo) {
+    $('tvNome').textContent = nome;
+    $('tvStatus').textContent = texto;
+    $('luz').className = 'luz ' + (tipo || '');
+  }
+  function tratarErro(e) {
+    if (e.status === 404) {
+      controle.classList.remove('bloqueado');
+      controle.innerHTML = '<div class="invalido"><strong>Link inválido</strong>Esse link foi trocado ou não existe. Peça um novo para a Lina.</div>';
+      fecharPainel();
+      return;
+    }
+    if (e.codigo === 'NAO_CONECTADA') { conectada = false; mostrarDesconectada(); return; }
+    cabecalho($('tvNome').textContent, e.message, e.codigo === 'BOT_OFFLINE' ? 'erro' : 'aviso');
+  }
+
+  function mostrarDesconectada() {
+    controle.classList.add('bloqueado');
+    cabecalho('Nenhuma TV conectada', 'toque em ⚙️ para conectar', 'aviso');
+    $('atual').innerHTML = '<div class="vazio">Nenhuma TV conectada.</div>';
+    abrirPainel();
+  }
+
+  async function atualizarStatus() {
+    try {
+      const s = await chamar('status');
+      if (!s.conectada) { conectada = false; mostrarDesconectada(); return; }
+      conectada = true;
+      controle.classList.remove('bloqueado');
+      const nome = s.tv.nome || 'Fire TV';
+      cabecalho(nome, s.online ? `conectada · ${s.tv.ip}` : `sem resposta · ${s.tv.ip}`, s.online ? 'ok' : 'aviso');
+      $('atual').innerHTML = '';
+      const c = cartao(nome, `${s.tv.modelo ? s.tv.modelo + ' · ' : ''}${s.tv.ip} · ${s.online ? 'respondendo' : 'sem resposta'}`);
+      const b = document.createElement('button');
+      b.className = 'btn perigo'; b.textContent = 'Desconectar';
+      b.onclick = desconectar;
+      c.appendChild(b);
+      $('atual').appendChild(c);
+      carregarApps();
+    } catch (e) { tratarErro(e); }
+  }
+
+  function cartao(t1, t2) {
+    const c = document.createElement('div');
+    c.className = 'cartao';
+    const txt = document.createElement('div');
+    txt.className = 'txt';
+    const a = document.createElement('div'); a.className = 't1'; a.textContent = t1;
+    const b = document.createElement('div'); b.className = 't2'; b.textContent = t2;
+    txt.append(a, b); c.appendChild(txt);
+    return c;
+  }
+
+  // ── comandos ─────────────────────────────────────────────────────────────
+  let tocando = false;
+  async function enviar(acao, args) {
+    if (!conectada) { abrirPainel(); return; }
+    try {
+      await chamar(acao, args);
+      $('luz').className = 'luz ok';
+      if (navigator.vibrate) navigator.vibrate(12);
+    } catch (e) { tratarErro(e); }
+  }
+  function acionar(btn) {
+    if (btn.dataset.t) return enviar('tecla', { nome: btn.dataset.t });
+    if (btn.dataset.m) return enviar('midia', { nome: btn.dataset.m });
+    if ('playpause' in btn.dataset) { tocando = !tocando; return enviar('midia', { nome: tocando ? 'play' : 'pause' }); }
+  }
+
+  document.querySelectorAll('.area-controle button').forEach((btn) => {
+    let espera, repete;
+    const parar = () => { clearTimeout(espera); clearInterval(repete); btn.classList.remove('apertado'); };
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      btn.classList.add('apertado');
+      acionar(btn);
+      if ('repete' in btn.dataset) espera = setTimeout(() => { repete = setInterval(() => acionar(btn), 180); }, 450);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, parar));
+  });
+
+  const atalhos = {
+    ArrowUp: 'dpad_up', ArrowDown: 'dpad_down', ArrowLeft: 'dpad_left', ArrowRight: 'dpad_right',
+    Enter: 'select', Escape: 'back', Backspace: 'back', h: 'home', m: 'menu', '+': 'volume_up', '=': 'volume_up', '-': 'volume_down',
+  };
+  document.addEventListener('keydown', (e) => {
+    if ($('folha').classList.contains('aberta')) { if (e.key === 'Escape') fecharPainel(); return; }
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    let btn;
+    if (k === ' ') btn = document.querySelector('[data-playpause]');
+    else if (atalhos[k]) btn = document.querySelector(`.area-controle [data-t="${atalhos[k]}"]`);
+    if (!btn) return;
+    e.preventDefault();
+    btn.classList.add('apertado');
+    setTimeout(() => btn.classList.remove('apertado'), 120);
+    acionar(btn);
+  });
+
+  // ── apps ─────────────────────────────────────────────────────────────────
+  const FAVORITOS = ['com.netflix.ninja', 'com.amazon.firetv.youtube', 'com.disney.disneyplus', 'com.hbo.hbonow',
+    'com.spotify.tv.android', 'tv.twitch.android.viewer', 'tv.pluto.android', 'com.disney.starplus'];
+  async function carregarApps() {
+    const caixa = $('apps');
+    try {
+      const lista = await chamar('apps');
+      if (!Array.isArray(lista) || !lista.length) throw new Error('vazio');
+      const ordem = (a) => { const i = FAVORITOS.indexOf(a.id); return i < 0 ? 99 : i; };
+      lista.sort((a, b) => ordem(a) - ordem(b));
+      caixa.innerHTML = '';
+      for (const app of lista) {
+        const b = document.createElement('button');
+        b.className = 'app';
+        b.title = app.nome;
+        b.setAttribute('aria-label', 'Abrir ' + app.nome);
+        const rotulo = () => { const s = document.createElement('span'); s.textContent = app.nome.split(/[\s:–-]/)[0]; b.replaceChildren(s); };
+        if (app.icone && /^https:\/\//.test(app.icone)) {
+          const img = document.createElement('img');
+          img.src = app.icone; img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+          img.onerror = rotulo;
+          b.appendChild(img);
+        } else rotulo();
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('apertado'); enviar('abrir', { id: app.id }); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => b.classList.remove('apertado')));
+        caixa.appendChild(b);
+      }
+    } catch (e) {
+      if (e.status === 404) return tratarErro(e);
+      caixa.innerHTML = '<div class="apps-vazio">não consegui listar os apps</div>';
+    }
+  }
+
+  // ── painel de conexão ────────────────────────────────────────────────────
+  function abrirPainel() { $('fundo').classList.add('aberto'); $('folha').classList.add('aberta'); }
+  function fecharPainel() { $('fundo').classList.remove('aberto'); $('folha').classList.remove('aberta'); }
+  $('abrirPainel1').onclick = abrirPainel;
+  $('abrirPainel2').onclick = abrirPainel;
+  $('fundo').onclick = fecharPainel;
+
+  function msg(texto, tipo) { const m = $('folhaMsg'); m.textContent = texto || ''; m.className = 'msg ' + (tipo || ''); }
+  function carregando(btn, texto) {
+    btn.disabled = true;
+    btn.dataset.orig = btn.innerHTML;
+    btn.innerHTML = `<span class="girando"></span>${texto}`;
+    return () => { btn.disabled = false; btn.innerHTML = btn.dataset.orig; };
+  }
+
+  async function desconectar() {
+    if (!confirmar('Desconectar desta TV? Para usar de novo vai precisar do PIN.')) return;
+    try {
+      await chamar('desconectar');
+      conectada = false;
+      $('apps').innerHTML = '<div class="apps-vazio">…</div>';
+      mostrarDesconectada();
+      msg('TV desconectada.', 'ok');
+    } catch (e) { msg(e.message, 'erro'); }
+  }
+  // confirmação simples sem diálogo nativo bloqueante no meio de gestos
+  function confirmar(texto) { return window.confirm(texto); }
+
+  let tvEscolhida = null;
+  $('btnProcurar').onclick = async () => {
+    const pronto = carregando($('btnProcurar'), 'Procurando…');
+    msg('');
+    $('pinBox').hidden = true;
+    $('encontradas').innerHTML = '';
+    try {
+      const tvs = await chamar('descobrir');
+      if (!tvs.length) { $('encontradas').innerHTML = '<div class="vazio">Nenhum Fire TV encontrado. Ele está ligado e no Wi-Fi de casa?</div>'; return; }
+      for (const tv of tvs) {
+        const c = cartao(tv.nome, `${tv.modelo ? tv.modelo + ' · ' : ''}${tv.ip}`);
+        const b = document.createElement('button');
+        b.className = 'btn primario'; b.textContent = 'Conectar';
+        b.onclick = () => pedirPin(tv, b);
+        c.appendChild(b);
+        $('encontradas').appendChild(c);
+      }
+    } catch (e) { msg(e.message, 'erro'); if (e.status === 404) tratarErro(e); }
+    finally { pronto(); }
+  };
+
+  async function pedirPin(tv, btn) {
+    const pronto = carregando(btn, '');
+    msg('');
+    try {
+      await chamar('pedirPin', { ip: tv.ip });
+      tvEscolhida = tv;
+      $('pinTvNome').textContent = tv.nome;
+      $('pinBox').hidden = false;
+      $('pinInput').value = '';
+      $('pinInput').focus();
+    } catch (e) { msg(e.message, 'erro'); }
+    finally { pronto(); }
+  }
+
+  async function confirmarPin() {
+    const pin = $('pinInput').value.replace(/\D/g, '');
+    if (!tvEscolhida || pin.length < 4) { msg('Digite o PIN que apareceu na TV.', 'erro'); return; }
+    const pronto = carregando($('btnConfirmarPin'), '');
+    try {
+      await chamar('confirmarPin', { ip: tvEscolhida.ip, pin });
+      $('pinBox').hidden = true;
+      $('encontradas').innerHTML = '';
+      msg(`Conectado a ${tvEscolhida.nome}!`, 'ok');
+      await atualizarStatus();
+      setTimeout(fecharPainel, 900);
+    } catch (e) { msg(e.message, 'erro'); }
+    finally { pronto(); }
+  }
+  $('btnConfirmarPin').onclick = confirmarPin;
+  $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmarPin(); });
+
+  // ── início ───────────────────────────────────────────────────────────────
+  atualizarStatus();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizarStatus(); });
+})();
+</script>
+</body>
+</html>

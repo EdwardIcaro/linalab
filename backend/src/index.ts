@@ -38,6 +38,7 @@ import portalPublicoRoutes from './routes/portalPublico';
 import acompanhamentoPublicoRoutes from './routes/acompanhamentoPublico';
 import frotaRapidoRoutes from './routes/frotaRapido';
 import checklistPublicoRoutes from './routes/checklistPublico';
+import { tvPublicoRoutes, tvRelayRoutes } from './routes/tvRelay';
 import { cronAcompanhamento } from './services/acompanhamentoService';
 import relatorioFinanceiroRoutes from './routes/relatorioFinanceiro';
 import gorjetaRoutes from './routes/gorjeta';
@@ -128,6 +129,8 @@ app.use('/api/p', portalPublicoRoutes);
 app.use('/api/v', acompanhamentoPublicoRoutes); // acompanhamento do veículo (página pública do cliente)
 app.use('/api/frota-rapido', frotaRapidoRoutes); // confirmação de frota: link pessoal + senha
 app.use('/api/c', checklistPublicoRoutes); // checklist da Localiza (página pública do responsável)
+app.use('/api/tv', tvPublicoRoutes);        // link não listado do controle da TV (token validado pelo bot)
+app.use('/api/tv-relay', tvRelayRoutes);    // canal SSE aberto pelo bot (X-Bot-Secret)
 
 // Relatório de Saúde Financeira (leitura pública por token + geração autenticada)
 app.use('/api/relatorio-financeiro', relatorioFinanceiroRoutes);

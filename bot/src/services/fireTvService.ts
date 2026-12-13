@@ -1,29 +1,85 @@
 /**
- * Controle do Fire TV pelo WhatsApp — só para o dono (OWNER_ALERT_JID).
+ * Controle do Fire TV — usado pelo WhatsApp ("tv netflix") e pelo link do controle (/tv/<token>).
  *
  * Fala com a API local do Fire TV (HTTPS :8080, certificado autoassinado).
  * Essa API fica desligada até ser "lançada" via DIAL em http://IP:8009/apps/FireTVRemote.
- * Pareamento (PIN → token) é feito uma vez com o script D:\REA-APKs\firetv-remote\firetv.mjs.
+ * Descoberta: SSDP (DIAL) na rede do PC do bot, filtrando fabricante Amazon.
  *
- * .env do bot:
- *   FIRETV_IP=192.168.x.x
- *   FIRETV_TOKEN=<token do pareamento>
- *   FIRETV_NUMEROS=5599...        (opcional, vírgula; padrão = OWNER_ALERT_JID)
+ * Estado (TV pareada + token do link) fica em FIRETV_STORE
+ * (padrão: <BAILEYS_AUTH_DIR>/firetv.json). Na 1ª vez importa FIRETV_IP/FIRETV_TOKEN do .env.
  *
- * Comandos: mensagens que começam com "tv" (ex: "tv netflix", "tv pausa", "tv direita 3").
+ * Só o dono usa pelo WhatsApp: OWNER_ALERT_JID (ou FIRETV_NUMEROS, separados por vírgula).
  */
 
 import https from 'https';
 import http from 'http';
+import dgram from 'dgram';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 const API_KEY = '0987654321';
 const agent = new https.Agent({ rejectUnauthorized: false }); // só para a TV (cert autoassinado)
 
-function config() {
-  return { ip: process.env.FIRETV_IP?.trim(), token: process.env.FIRETV_TOKEN?.trim() };
+// ── estado persistido ────────────────────────────────────────────────────────
+interface EstadoTv {
+  ip?: string;
+  token?: string;
+  nome?: string;
+  modelo?: string;
+  linkToken?: string;
 }
 
-// ── autorização ──────────────────────────────────────────────────────────────
+const STORE = process.env.FIRETV_STORE
+  || path.join(process.env.BAILEYS_AUTH_DIR || process.cwd(), 'firetv.json');
+
+let estado: EstadoTv | null = null;
+
+function carregar(): EstadoTv {
+  if (estado) return estado;
+  try {
+    estado = JSON.parse(fs.readFileSync(STORE, 'utf8'));
+  } catch {
+    estado = {};
+    if (process.env.FIRETV_IP && process.env.FIRETV_TOKEN) {
+      estado.ip = process.env.FIRETV_IP.trim();
+      estado.token = process.env.FIRETV_TOKEN.trim();
+    }
+    salvar();
+  }
+  return estado!;
+}
+
+function salvar() {
+  try {
+    fs.mkdirSync(path.dirname(STORE), { recursive: true });
+    fs.writeFileSync(STORE, JSON.stringify(estado, null, 2));
+  } catch (e: any) {
+    console.error('[FireTV] não consegui salvar o estado:', e?.message);
+  }
+}
+
+// ── link do controle ─────────────────────────────────────────────────────────
+function portalUrl(): string {
+  return (process.env.PORTAL_URL || 'https://linaforge.vercel.app').replace(/\/$/, '');
+}
+
+export function linkTokenValido(token: string): boolean {
+  const atual = carregar().linkToken;
+  if (!atual || typeof token !== 'string' || token.length !== atual.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(atual));
+}
+
+export function obterLink(novo = false): string {
+  const e = carregar();
+  if (novo || !e.linkToken) {
+    e.linkToken = crypto.randomBytes(18).toString('base64url'); // 24 caracteres
+    salvar();
+  }
+  return `${portalUrl()}/tv/${e.linkToken}`;
+}
+
+// ── autorização pelo WhatsApp ────────────────────────────────────────────────
 // Normaliza telefone BR para DDD + 8 últimos dígitos (ignora 55 e o 9º dígito).
 function chaveTelefone(raw: string | undefined | null): string | null {
   if (!raw) return null;
@@ -41,20 +97,21 @@ export function podeControlarTv(from: string, telefoneCadastrado?: string): bool
 }
 
 export function ehComandoTv(message: string): boolean {
-  return /^\s*tv\b/i.test(message);
+  return /^\s*tv\b/i.test(message) || /\blink\s+d[oa]\s+(controle|tv)\b/i.test(message);
 }
 
 // ── HTTP com a TV ────────────────────────────────────────────────────────────
 interface Resp { status: number; body: string }
 
-function req(path: string, method: 'GET' | 'POST' = 'POST'): Promise<Resp> {
-  const { ip, token } = config();
+function req(ip: string, pathUrl: string, opts: { method?: 'GET' | 'POST'; body?: unknown; token?: string; timeout?: number } = {}): Promise<Resp> {
+  const data = opts.body === undefined ? '' : JSON.stringify(opts.body);
   return new Promise((resolve, reject) => {
+    const headers: Record<string, string | number> = {
+      'X-Api-Key': API_KEY, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data),
+    };
+    if (opts.token) headers['X-Client-Token'] = opts.token;
     const r = https.request(
-      {
-        host: ip, port: 8080, path, method, agent, timeout: 5000,
-        headers: { 'X-Api-Key': API_KEY, 'X-Client-Token': token!, 'Content-Type': 'application/json', 'Content-Length': 0 },
-      },
+      { host: ip, port: 8080, path: pathUrl, method: opts.method ?? 'POST', agent, timeout: opts.timeout ?? 5000, headers },
       res => {
         let txt = '';
         res.on('data', c => (txt += c));
@@ -63,15 +120,14 @@ function req(path: string, method: 'GET' | 'POST' = 'POST'): Promise<Resp> {
     );
     r.on('timeout', () => r.destroy(new Error('tempo esgotado')));
     r.on('error', reject);
-    r.end();
+    r.end(data);
   });
 }
 
-function acordar(): Promise<number | null> {
-  const { ip } = config();
+function acordar(ip: string): Promise<number | null> {
   return new Promise(resolve => {
     const r = http.request(
-      { host: ip, port: 8009, path: '/apps/FireTVRemote', method: 'POST', headers: { 'Content-Length': 0 }, timeout: 10000 },
+      { host: ip, port: 8009, path: '/apps/FireTVRemote', method: 'POST', headers: { 'Content-Length': 0 }, timeout: 8000 },
       res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? null)); },
     );
     r.on('timeout', () => r.destroy());
@@ -83,38 +139,165 @@ function acordar(): Promise<number | null> {
 const espera = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 // Se a API estiver desligada (conexão recusada), acorda via DIAL e tenta de novo.
-async function reqAcordando(path: string, method: 'GET' | 'POST' = 'POST'): Promise<Resp> {
+async function reqAcordando(ip: string, pathUrl: string, opts: Parameters<typeof req>[2] = {}): Promise<Resp> {
   try {
-    return await req(path, method);
+    return await req(ip, pathUrl, opts);
   } catch (e: any) {
     if (!/ECONNREFUSED|ECONNRESET|tempo esgotado/.test(e?.message ?? '')) throw e;
-    await acordar();
+    await acordar(ip);
     for (let i = 0; i < 10; i++) {
       await espera(700);
-      try { return await req(path, method); } catch { /* ainda subindo */ }
+      try { return await req(ip, pathUrl, opts); } catch { /* ainda subindo */ }
     }
-    return req(path, method);
+    return req(ip, pathUrl, opts);
   }
 }
 
-const tecla = (nome: string) => reqAcordando(`/v1/FireTV?action=${encodeURIComponent(nome)}`);
-const midia = (nome: string) => reqAcordando(`/v1/media?action=${encodeURIComponent(nome)}`);
+class TvNaoConectada extends Error { constructor() { super('NAO_CONECTADA'); } }
 
-interface AppTv { id: string; nome: string }
-let cacheApps: { em: number; lista: AppTv[] } = { em: 0, lista: [] };
+function pareada(): { ip: string; token: string } {
+  const e = carregar();
+  if (!e.ip || !e.token) throw new TvNaoConectada();
+  return { ip: e.ip, token: e.token };
+}
 
-async function listarApps(): Promise<AppTv[]> {
-  if (Date.now() - cacheApps.em < 10 * 60 * 1000 && cacheApps.lista.length) return cacheApps.lista;
-  const r = await reqAcordando('/v1/FireTV/apps', 'GET');
+export const TECLAS_PERMITIDAS = new Set(['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'select', 'home', 'back',
+  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind']);
+export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'scan']);
+
+export async function enviarTecla(nome: string): Promise<Resp> {
+  if (!TECLAS_PERMITIDAS.has(nome)) throw new Error('tecla inválida');
+  const { ip, token } = pareada();
+  return reqAcordando(ip, `/v1/FireTV?action=${encodeURIComponent(nome)}`, { token });
+}
+
+export async function enviarMidia(nome: string): Promise<Resp> {
+  if (!MIDIA_PERMITIDA.has(nome)) throw new Error('ação de mídia inválida');
+  const { ip, token } = pareada();
+  return reqAcordando(ip, `/v1/media?action=${encodeURIComponent(nome)}`, { token });
+}
+
+export interface AppTv { id: string; nome: string; icone?: string }
+let cacheApps: { em: number; ip: string; lista: AppTv[] } = { em: 0, ip: '', lista: [] };
+
+export async function listarApps(): Promise<AppTv[]> {
+  const { ip, token } = pareada();
+  if (cacheApps.ip === ip && Date.now() - cacheApps.em < 10 * 60 * 1000 && cacheApps.lista.length) return cacheApps.lista;
+  const r = await reqAcordando(ip, '/v1/FireTV/apps', { token, method: 'GET' });
+  if (r.status === 401 || r.status === 403) throw new Error('TOKEN_RECUSADO');
   const lista = (JSON.parse(r.body) as any[])
     .filter(a => a.isInstalled !== false)
-    .map(a => ({ id: String(a.appId), nome: String(a.name) }));
-  cacheApps = { em: Date.now(), lista };
+    .map(a => ({ id: String(a.appId), nome: String(a.name), icone: a.iconArtSmallUri ? String(a.iconArtSmallUri) : undefined }));
+  cacheApps = { em: Date.now(), ip, lista };
   return lista;
 }
 
-// ── interpretação do comando ─────────────────────────────────────────────────
-const sem = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+export async function abrirApp(appId: string): Promise<Resp> {
+  const { ip, token } = pareada();
+  if (!(await listarApps()).some(a => a.id === appId)) throw new Error('app não instalado');
+  return reqAcordando(ip, `/v1/FireTV/app/${encodeURIComponent(appId)}`, { token });
+}
+
+// ── status / descoberta / pareamento ─────────────────────────────────────────
+export interface StatusTv {
+  conectada: boolean;
+  online?: boolean;
+  tv?: { ip: string; nome?: string; modelo?: string };
+}
+
+export async function statusTv(): Promise<StatusTv> {
+  const e = carregar();
+  if (!e.ip || !e.token) return { conectada: false };
+  let online = false;
+  try {
+    const r = await reqAcordando(e.ip, '/v1/FireTV', { token: e.token, method: 'GET', timeout: 3000 });
+    online = r.status === 200;
+  } catch { /* fora do ar */ }
+  return { conectada: true, online, tv: { ip: e.ip, nome: e.nome, modelo: e.modelo } };
+}
+
+export interface TvEncontrada { ip: string; nome: string; modelo?: string }
+const ultimasEncontradas = new Map<string, TvEncontrada>();
+
+export function descobrirTvs(ms = 3500): Promise<TvEncontrada[]> {
+  return new Promise(resolve => {
+    const achadas = new Map<string, TvEncontrada>();
+    const consultas: Promise<void>[] = [];
+    const sock = dgram.createSocket('udp4');
+    const msg = Buffer.from(
+      'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n' +
+      'ST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n',
+    );
+    const vistos = new Set<string>();
+    sock.on('message', (m, rinfo) => {
+      const loc = (m.toString().match(/LOCATION:\s*(\S+)/i) || [])[1];
+      if (!loc || vistos.has(loc)) return;
+      vistos.add(loc);
+      consultas.push(new Promise<void>(fim => {
+        http.get(loc, { timeout: 2500 }, res => {
+          let t = '';
+          res.on('data', c => (t += c));
+          res.on('end', () => {
+            const tag = (n: string) => (t.match(new RegExp(`<${n}>([^<]*)`)) || [])[1];
+            if (/amazon/i.test(tag('manufacturer') || '')) {
+              achadas.set(rinfo.address, { ip: rinfo.address, nome: tag('friendlyName') || 'Fire TV', modelo: tag('modelName') });
+            }
+            fim();
+          });
+        }).on('error', () => fim()).on('timeout', function (this: any) { this.destroy(); fim(); });
+      }));
+    });
+    sock.on('error', () => { /* rede sem multicast */ });
+    sock.bind(() => {
+      sock.send(msg, 1900, '239.255.255.250');
+      setTimeout(() => sock.send(msg, 1900, '239.255.255.250'), 600);
+    });
+    setTimeout(async () => {
+      try { sock.close(); } catch { /* já fechado */ }
+      await Promise.all(consultas);
+      ultimasEncontradas.clear();
+      for (const tv of achadas.values()) ultimasEncontradas.set(tv.ip, tv);
+      resolve([...achadas.values()]);
+    }, ms);
+  });
+}
+
+// Só deixa parear com IPs que a própria descoberta encontrou (não vira proxy pra qualquer host da rede).
+function tvDescoberta(ip: string): TvEncontrada {
+  const tv = ultimasEncontradas.get(ip);
+  if (!tv) throw new Error('Procure as TVs de novo antes de conectar.');
+  return tv;
+}
+
+export async function pedirPin(ip: string): Promise<void> {
+  tvDescoberta(ip);
+  const r = await reqAcordando(ip, '/v1/FireTV/pin/display', { body: { friendlyName: 'Lina' }, timeout: 6000 });
+  if (r.status !== 200) throw new Error(`A TV recusou o pedido de PIN (HTTP ${r.status}).`);
+}
+
+export async function confirmarPin(ip: string, pin: string): Promise<StatusTv> {
+  const tv = tvDescoberta(ip);
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN inválido.');
+  const r = await req(ip, '/v1/FireTV/pin/verify', { body: { pin } });
+  let token: string | undefined;
+  try { token = JSON.parse(r.body).description; } catch { /* corpo inesperado */ }
+  if (r.status !== 200 || !token || token === 'OK') throw new Error('PIN não confere. Peça um novo PIN.');
+  const e = carregar();
+  e.ip = tv.ip; e.token = token; e.nome = tv.nome; e.modelo = tv.modelo;
+  salvar();
+  cacheApps = { em: 0, ip: '', lista: [] };
+  return statusTv();
+}
+
+export function desconectarTv(): void {
+  const e = carregar();
+  delete e.ip; delete e.token; delete e.nome; delete e.modelo;
+  salvar();
+  cacheApps = { em: 0, ip: '', lista: [] };
+}
+
+// ── comandos do WhatsApp ─────────────────────────────────────────────────────
+const sem = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
 // palavra → tecla da API
 const TECLAS: Array<[RegExp, string, string]> = [
@@ -147,24 +330,24 @@ function ajuda(apps: AppTv[]): string {
     '*Mídia:* tv pausa · tv play',
     '*Navegar:* tv cima/baixo/esquerda/direita (pode pôr número: _tv direita 3_) · tv ok · tv volta · tv home · tv menu',
     '*Outros:* tv volume + · tv volume - · tv mudo · tv desliga · tv liga',
+    '*Controle no celular:* tv link · tv novo link _(o antigo para de funcionar)_',
   );
   return linhas.join('\n');
 }
 
-function falhou(r: Resp): boolean {
-  return r.status !== 200;
-}
+const falhou = (r: Resp) => r.status !== 200;
 
 export async function handleComandoTv(message: string): Promise<string> {
-  const { ip, token } = config();
-  if (!ip || !token) {
-    return '📺 TV não configurada. Coloque FIRETV_IP e FIRETV_TOKEN no .env do bot e reinicie.';
-  }
+  // "me manda o link do controle" também cai aqui
+  if (!/^\s*tv\b/i.test(message)) return linkResposta(false);
 
   const resto = sem(message.replace(/^\s*tv\b/i, ''));
 
+  if (resto === 'link' || resto === 'controle' || resto === 'link do controle') return linkResposta(false);
+  if (resto === 'novo link' || resto === 'trocar link' || resto === 'link novo') return linkResposta(true);
+
   try {
-    if (!resto || resto === 'ajuda' || resto === 'menu de comandos' || resto === 'comandos') {
+    if (!resto || resto === 'ajuda' || resto === 'comandos') {
       let apps: AppTv[] = [];
       try { apps = await listarApps(); } catch { /* ajuda sem lista */ }
       return ajuda(apps);
@@ -182,15 +365,14 @@ export async function handleComandoTv(message: string): Promise<string> {
 
     for (const [re, acao, rotulo] of MIDIA) {
       if (re.test(palavra)) {
-        const r = await midia(acao);
+        const r = await enviarMidia(acao);
         return falhou(r) ? `⚠️ A TV respondeu ${r.status} ao ${acao}.` : rotulo;
       }
     }
     for (const [re, acao, rotulo] of TECLAS) {
       if (re.test(palavra)) {
-        let r: Resp | null = null;
         for (let i = 0; i < vezes; i++) {
-          r = await tecla(acao);
+          const r = await enviarTecla(acao);
           if (falhou(r)) return `⚠️ A TV respondeu ${r.status} na tecla ${acao}.`;
           if (vezes > 1) await espera(250);
         }
@@ -198,9 +380,9 @@ export async function handleComandoTv(message: string): Promise<string> {
       }
     }
 
-    // abrir app: "tv netflix", "tv abre youtube", "tv abrir disney plus"
+    // abrir app: "tv netflix", "tv abre youtube", "tv disney+"
     const alvo = sem(palavra.replace(/^(abre|abrir|abra|coloca|poe|bota)\s+(o\s+|a\s+)?/, ''))
-      .replace(/\s*\+\s*/g, ' plus').replace(/\s+/g, ' ');
+      .replace(/\s*\+\s*/g, ' plus').replace(/\s+/g, ' ').trim();
     if (alvo.length >= 2) {
       const apps = await listarApps();
       const norm = (s: string) => sem(s).replace(/\+/g, ' plus').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -211,7 +393,7 @@ export async function handleComandoTv(message: string): Promise<string> {
         apps.find(a => norm(a.nome).includes(alvo)) ||
         apps.find(a => a.id.toLowerCase().includes(alvo.replace(/\s/g, '')));
       if (achado) {
-        const r = await reqAcordando(`/v1/FireTV/app/${encodeURIComponent(achado.id)}`);
+        const r = await abrirApp(achado.id);
         return falhou(r) ? `⚠️ A TV respondeu ${r.status} ao abrir ${achado.nome}.` : `📺 Abrindo *${achado.nome}*`;
       }
       return `🤔 Não achei "${palavra}" na TV. Mande *tv apps* pra ver a lista ou *tv* pra ajuda.`;
@@ -219,7 +401,20 @@ export async function handleComandoTv(message: string): Promise<string> {
 
     return ajuda(await listarApps().catch(() => []));
   } catch (e: any) {
+    if (e instanceof TvNaoConectada) {
+      return `📺 Nenhuma TV conectada. Abra o controle e conecte em ⚙️:\n${obterLink(false)}`;
+    }
+    if (e?.message === 'TOKEN_RECUSADO') {
+      return `📺 A TV não aceita mais o pareamento. Conecte de novo pelo controle (⚙️):\n${obterLink(false)}`;
+    }
     console.error('[FireTV] erro:', e?.message);
     return '📺 Não consegui falar com a TV. Ela está ligada e na mesma rede do PC do bot?';
   }
+}
+
+function linkResposta(novo: boolean): string {
+  const url = obterLink(novo);
+  return novo
+    ? `🔄 *Novo link do controle* (o anterior parou de funcionar):\n${url}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser._`
+    : `📺 *Controle da TV:*\n${url}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser. Pra invalidar: "tv novo link"._`;
 }
