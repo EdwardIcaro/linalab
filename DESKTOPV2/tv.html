@@ -38,18 +38,16 @@
   .tocando b { color: var(--texto); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tocando .txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .tocando .txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .yt { display: flex; gap: 8px; margin-top: 22px; }
-  .yt input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
-    border-radius: 14px; padding: 12px; font: inherit; font-size: 13px; user-select: text; }
-  .yt input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
-  .yt button { width: 48px; border-radius: 14px; background: #e33; color: #fff; flex: none; }
-  .teclado { display: flex; gap: 8px; margin-top: 14px; }
-  .teclado input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
-    border-radius: 14px; padding: 12px; font: inherit; font-size: 13px; user-select: text; }
-  .teclado input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
-  .teclado button { width: 44px; border-radius: 14px; flex: none; }
-  .teclado button.enviar { background: var(--destaque); color: #1a1205; }
-  .yt-msg { font-size: 12px; color: var(--suave); margin-top: 6px; min-height: 16px; }
+  .extras { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .pilula.yt-btn { color: #ff4e45; }
+  .entrada { width: 100%; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
+    border-radius: 14px; padding: 14px; font: inherit; font-size: 16px; user-select: text; }
+  .entrada:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
+  .acoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .acoes.tres { grid-template-columns: 2fr 1fr 1fr; }
+  .acoes .btn { justify-content: center; padding: 13px; background: var(--tecla); }
+  .acoes .btn.primario { background: var(--destaque); }
+  .acoes .btn.yt-play { background: #e33; color: #fff; }
 
   button { font: inherit; color: inherit; border: 0; background: var(--tecla); cursor: pointer;
     display: grid; place-items: center; transition: background .08s, transform .08s; }
@@ -188,22 +186,12 @@
         <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
     </div>
 
-    <form class="yt" id="ytForm" autocomplete="off">
-      <input id="ytUrl" type="url" inputmode="url" placeholder="Cole um link do YouTube" aria-label="Link do YouTube">
-      <button type="submit" aria-label="Tocar na TV" title="Tocar na TV">
-        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7Z" fill="currentColor"/></svg></button>
-    </form>
-    <div class="yt-msg" id="ytMsg" role="status"></div>
-
-    <form class="teclado" id="tecForm" autocomplete="off">
-      <input id="tecTexto" type="text" maxlength="120" placeholder="Digitar na TV" aria-label="Texto para digitar na TV" enterkeyhint="send">
-      <button type="submit" class="enviar" aria-label="Enviar texto" title="Enviar texto">
-        <svg viewBox="0 0 24 24"><path d="M4 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
-      <button type="button" data-t="apagar" data-repete aria-label="Apagar" title="Apagar (⌫)">
-        <svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12Z"/><path d="m17 9-6 6M11 9l6 6"/></svg></button>
-      <button type="button" data-t="enter" aria-label="Pesquisar (Enter)" title="Pesquisar (Enter)">
-        <svg viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="m9 11-4 4 4 4"/></svg></button>
-    </form>
+    <div class="extras">
+      <button class="pilula" id="abrirTeclado" aria-label="Digitar na TV" title="Digitar na TV">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/></svg></button>
+      <button class="pilula yt-btn" id="abrirYoutube" aria-label="Tocar vídeo do YouTube" title="Tocar vídeo do YouTube">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="m10 9.5 5 2.5-5 2.5Z" fill="currentColor"/></svg></button>
+    </div>
 
     <div class="apps-titulo">Apps</div>
     <div class="apps" id="apps"><div class="apps-vazio">…</div></div>
@@ -232,6 +220,37 @@
   </div>
   <div class="msg" id="folhaMsg" role="status"></div>
   <div class="dica">A procura e a conexão acontecem pela rede de casa (onde a Lina roda). Você pode estar em qualquer lugar.</div>
+</section>
+
+<section class="folha" id="folhaTeclado" role="dialog" aria-modal="true" aria-labelledby="tecTitulo">
+  <div class="alca"></div>
+  <h2 id="tecTitulo">Digitar na TV</h2>
+  <form id="tecForm" autocomplete="off">
+    <input class="entrada" id="tecTexto" type="text" maxlength="120" placeholder="O que você quer escrever?" aria-label="Texto para digitar na TV" enterkeyhint="send">
+    <div class="acoes tres">
+      <button type="submit" class="btn primario">Enviar</button>
+      <button type="button" class="btn" id="tecApagar" data-t="apagar" data-repete aria-label="Apagar na TV" title="Apagar">
+        <svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12Z"/><path d="m17 9-6 6M11 9l6 6"/></svg></button>
+      <button type="button" class="btn" id="tecEnter" data-t="enter" aria-label="Pesquisar (Enter)" title="Pesquisar">
+        <svg viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="m9 11-4 4 4 4"/></svg></button>
+    </div>
+  </form>
+  <div class="msg" id="tecMsg" role="status"></div>
+  <div class="dica">Abra a busca no app da TV antes. Acentos saem sem acento (ação → acao). ⌫ apaga e ↵ pesquisa.</div>
+</section>
+
+<section class="folha" id="folhaYoutube" role="dialog" aria-modal="true" aria-labelledby="ytTitulo">
+  <div class="alca"></div>
+  <h2 id="ytTitulo">Tocar vídeo do YouTube</h2>
+  <form id="ytForm" autocomplete="off">
+    <input class="entrada" id="ytUrl" type="url" inputmode="url" placeholder="https://youtu.be/…" aria-label="Link do YouTube" enterkeyhint="go">
+    <div class="acoes">
+      <button type="button" class="btn" id="ytColar">Colar</button>
+      <button type="submit" class="btn yt-play">▶ Tocar na TV</button>
+    </div>
+  </form>
+  <div class="msg" id="ytMsg" role="status"></div>
+  <div class="dica">Aceita links do YouTube, youtu.be, Shorts e lives.</div>
 </section>
 
 <script>
@@ -321,33 +340,56 @@
   }
   setInterval(() => { if (!document.hidden) atualizarTocando(); }, 15000);
 
-  // ── teclado ──────────────────────────────────────────────────────────────
+  // ── janelas de digitar e de YouTube ──────────────────────────────────────
+  const FOLHAS = ['folha', 'folhaTeclado', 'folhaYoutube'];
+  function abrirFolha(id, foco) {
+    FOLHAS.forEach((f) => $(f).classList.toggle('aberta', f === id));
+    $('fundo').classList.add('aberto');
+    if (foco) setTimeout(() => $(foco).focus(), 260); // depois da animação (teclado do celular sobe junto)
+  }
+  function fecharFolhas() { FOLHAS.forEach((f) => $(f).classList.remove('aberta')); $('fundo').classList.remove('aberto'); }
+  const algumaAberta = () => FOLHAS.some((f) => $(f).classList.contains('aberta'));
+
+  $('abrirTeclado').onclick = () => {
+    if (!conectada) { abrirPainel(); return; }
+    msgEm('tecMsg', ''); abrirFolha('folhaTeclado', 'tecTexto');
+  };
+  $('abrirYoutube').onclick = () => {
+    if (!conectada) { abrirPainel(); return; }
+    msgEm('ytMsg', ''); abrirFolha('folhaYoutube', 'ytUrl');
+  };
+  function msgEm(id, texto, tipo) { const m = $(id); m.textContent = texto || ''; m.className = 'msg ' + (tipo || ''); }
+
   $('tecForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const campo = $('tecTexto');
     const texto = campo.value.trim();
-    const m = $('ytMsg');
     if (!texto) return;
     try {
       const r = await chamar('texto', { texto });
-      m.textContent = `⌨️ Digitado: ${r.enviado}`;
+      msgEm('tecMsg', `Digitado: ${r.enviado}`, 'ok');
       campo.value = '';
-    } catch (err) { m.textContent = err.message; if (err.status === 404) tratarErro(err); }
+      campo.focus(); // continua aberta pra escrever mais
+    } catch (err) { msgEm('tecMsg', err.message, 'erro'); if (err.status === 404) tratarErro(err); }
   });
 
-  // ── YouTube por link ─────────────────────────────────────────────────────
+  $('ytColar').onclick = async () => {
+    try { $('ytUrl').value = (await navigator.clipboard.readText()).trim(); }
+    catch { msgEm('ytMsg', 'O navegador não deixou colar: segure no campo e cole.', 'erro'); }
+    $('ytUrl').focus();
+  };
   $('ytForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const url = $('ytUrl').value.trim();
-    const m = $('ytMsg');
-    if (!/(youtube\.com|youtu\.be)\//i.test(url)) { m.textContent = 'Cole um link do YouTube (youtube.com ou youtu.be).'; return; }
-    m.textContent = 'Abrindo na TV…';
+    if (!/(youtube\.com|youtu\.be)\//i.test(url)) { msgEm('ytMsg', 'Cole um link do YouTube (youtube.com ou youtu.be).', 'erro'); return; }
+    msgEm('ytMsg', 'Abrindo na TV…');
     try {
       await chamar('youtube', { url });
-      m.textContent = '▶️ Tocando na TV';
       $('ytUrl').value = '';
+      msgEm('ytMsg', '▶️ Tocando na TV', 'ok');
+      setTimeout(fecharFolhas, 900);
       setTimeout(atualizarTocando, 6000);
-    } catch (err) { m.textContent = err.message; if (err.status === 404) tratarErro(err); }
+    } catch (err) { msgEm('ytMsg', err.message, 'erro'); if (err.status === 404) tratarErro(err); }
   });
 
   function cartao(t1, t2) {
@@ -389,7 +431,7 @@
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, pararVoz));
 
-  document.querySelectorAll('.area-controle button[data-t], .area-controle button[data-m], .area-controle button[data-playpause]').forEach((btn) => {
+  document.querySelectorAll('.area-controle button[data-t], .area-controle button[data-m], .area-controle button[data-playpause], #folhaTeclado button[data-t]').forEach((btn) => {
     let espera, repete;
     const parar = () => { clearTimeout(espera); clearInterval(repete); btn.classList.remove('apertado'); };
     btn.addEventListener('pointerdown', (e) => {
@@ -406,7 +448,7 @@
     Enter: 'select', Escape: 'back', Backspace: 'back', h: 'home', m: 'menu', '+': 'volume_up', '=': 'volume_up', '-': 'volume_down',
   };
   document.addEventListener('keydown', (e) => {
-    if ($('folha').classList.contains('aberta')) { if (e.key === 'Escape') fecharPainel(); return; }
+    if (algumaAberta()) { if (e.key === 'Escape') fecharFolhas(); return; }
     if (e.target.closest && e.target.closest('input, textarea')) return; // digitando num campo: sem atalhos
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     let btn;
@@ -453,8 +495,8 @@
   }
 
   // ── painel de conexão ────────────────────────────────────────────────────
-  function abrirPainel() { $('fundo').classList.add('aberto'); $('folha').classList.add('aberta'); }
-  function fecharPainel() { $('fundo').classList.remove('aberto'); $('folha').classList.remove('aberta'); }
+  function abrirPainel() { abrirFolha('folha'); }
+  function fecharPainel() { fecharFolhas(); }
   $('abrirPainel1').onclick = abrirPainel;
   $('abrirPainel2').onclick = abrirPainel;
   $('fundo').onclick = fecharPainel;
