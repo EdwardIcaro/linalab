@@ -85,14 +85,19 @@ function chaveTelefone(raw: string | undefined | null): string | null {
   if (!raw) return null;
   let d = raw.split('@')[0].replace(/\D/g, '');
   if (d.startsWith('55') && d.length >= 12) d = d.slice(2);
-  if (d.length < 10) return null;
+  if (d.length < 10 || d.length > 11) return null; // @lid (15 dígitos) não é telefone
   return d.slice(0, 2) + d.slice(-8);
 }
 
+// FIRETV_NUMEROS aceita telefones e também o @lid do WhatsApp (só dígitos): quando o
+// Baileys não consegue traduzir o @lid pro telefone, é só o @lid que chega aqui.
 export function podeControlarTv(from: string, telefoneCadastrado?: string): boolean {
-  const lista = (process.env.FIRETV_NUMEROS || process.env.OWNER_ALERT_JID || '')
-    .split(',').map(chaveTelefone).filter(Boolean) as string[];
-  if (!lista.length) return false;
+  const brutos = `${process.env.FIRETV_NUMEROS || ''},${process.env.OWNER_ALERT_JID || ''}`
+    .split(',').map(s => s.split('@')[0].replace(/\D/g, '')).filter(Boolean);
+  if (!brutos.length) return false;
+  const remetente = [from, telefoneCadastrado].map(s => (s || '').split('@')[0].replace(/\D/g, '')).filter(Boolean);
+  if (remetente.some(d => brutos.includes(d))) return true; // @lid ou número exato
+  const lista = brutos.map(chaveTelefone).filter(Boolean) as string[];
   return [chaveTelefone(from), chaveTelefone(telefoneCadastrado)].some(k => k && lista.includes(k));
 }
 
