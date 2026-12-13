@@ -758,7 +758,7 @@ export async function handleIncomingMessage(
 
     // ── CONTROLE DA TV (Fire TV) — só o dono; "tv netflix", "tv pausa"… ───────
     if (user.type === 'admin' && ehComandoTv(message) && podeControlarTv(from, user.telefone)) {
-      return handleComandoTv(message);
+      return handleComandoTv(message, from);
     }
 
     // ── MEMÓRIA LONGA: "lembra que…", "o que você lembra de mim?", "esquece…" ──

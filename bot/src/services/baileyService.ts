@@ -15,6 +15,7 @@ import { handleIncomingMessage, handleIncomingImage, handleIncomingAudio, handle
 import { notificarReconexao } from './ownerNotificationService';
 import { validateAndClaimByCode } from './pairingCodeStore';
 import { validateAndClaimBotCode } from './botUserCodeStore';
+import { tirarImagemPendente } from './fireTvService';
 
 // ==========================================
 // CONSTANTES
@@ -657,7 +658,9 @@ export async function initBaileys(): Promise<void> {
           // "novo" e o send falha com "not-acceptable" — silenciosamente, porque cai
           // no catch do handler. É exatamente isso que fazia o menu do lavador (ex:
           // responder "1" depois de "ajuda") não voltar nenhuma resposta.
-          await sock.sendMessage(rawFrom, { text: response });
+          const imagemTv = tirarImagemPendente(from); // "tv print" devolve a foto da tela
+          if (imagemTv) await sock.sendMessage(rawFrom, { image: imagemTv, caption: response, mimetype: 'image/png' });
+          else await sock.sendMessage(rawFrom, { text: response });
         }
       } catch (err) {
         console.error('[Baileys] Erro ao processar mensagem:', err);

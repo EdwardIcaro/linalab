@@ -104,7 +104,7 @@ export function podeControlarTv(from: string, telefoneCadastrado?: string): bool
 }
 
 export function ehComandoTv(message: string): boolean {
-  return /^\s*tv\b/i.test(message) || /\blink\s+d[oa]\s+(controle|tv)\b/i.test(message);
+  return /^\s*tv\b/i.test(message); // todo comando de TV começa com "tv" (não briga com o resto da Lina)
 }
 
 // ── HTTP com a TV ────────────────────────────────────────────────────────────
@@ -170,7 +170,7 @@ function pareada(): { ip: string; token: string } {
 
 export const TECLAS_PERMITIDAS = new Set(['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'select', 'home', 'back',
   'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim']);
-export const MIDIA_PERMITIDA = new Set(['play', 'pause']);
+export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'playpause']);
 
 // A API HTTP responde "OK" para volume/energia mas não faz nada (isVolumeControlsSupported:false),
 // e não tem busca. Essas teclas vão pelo ADB de rede da TV (porta 5555) — é o que o app original
@@ -192,19 +192,94 @@ function adb(args: string[]): Promise<string> {
   });
 }
 
-async function teclaAdb(ip: string, codigo: number | 'power'): Promise<Resp> {
+function adbBinario(args: string[]): Promise<Buffer> {
+  const exe = process.env.FIRETV_ADB || 'adb';
+  return new Promise((resolve, reject) => {
+    execFile(exe, args, { timeout: 15000, windowsHide: true, encoding: 'buffer', maxBuffer: 30 * 1024 * 1024 },
+      (err, stdout, stderr) => err ? reject(new Error(String(stderr || '').trim() || err.message)) : resolve(stdout));
+  });
+}
+
+// Roda algo na TV por ADB; se a conexão caiu, reconecta e tenta de novo.
+async function naTv<T>(ip: string, fazer: (alvo: string) => Promise<T>): Promise<T> {
   const alvo = `${ip}:5555`;
-  const enviar = () => adb(['-s', alvo, 'shell', codigo === 'power' ? POWER_ALTERNA : `input keyevent ${codigo}`]);
   try {
-    await enviar();
+    return await fazer(alvo);
   } catch {
     const r = await adb(['connect', alvo]).catch((e: Error) => e.message);
     if (/unauthorized|failed to authenticate/i.test(r)) {
       throw new Error('Autorize este PC na TV: aparece "Permitir depuração?" — marque "Sempre permitir" e OK.');
     }
-    await enviar();
+    return fazer(alvo);
   }
+}
+const shellTv = (ip: string, script: string) => naTv(ip, alvo => adb(['-s', alvo, 'shell', script]));
+
+async function teclaAdb(ip: string, codigo: number | 'power'): Promise<Resp> {
+  await shellTv(ip, codigo === 'power' ? POWER_ALTERNA : `input keyevent ${codigo}`);
   return { status: 200, body: '{"description":"OK"}' };
+}
+
+// ── extras pelo ADB: foto da tela, vídeo do YouTube, o que está tocando ──────
+export async function fotoDaTela(): Promise<Buffer> {
+  const { ip } = pareada();
+  const png = await naTv(ip, alvo => adbBinario(['-s', alvo, 'exec-out', 'screencap', '-p']));
+  if (png.length < 1000 || png.readUInt32BE(0) !== 0x89504e47) throw new Error('A TV não devolveu a imagem.');
+  return png;
+}
+
+// Só o id do vídeo sai da mensagem; a URL que vai pra TV é montada aqui (nada do usuário vai cru pro shell).
+export function idYoutube(texto: string): string | null {
+  const m = texto.match(/(?:youtube\.com\/(?:watch\?(?:[^\s#]*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/i);
+  return m ? m[1] : null;
+}
+
+export async function tocarYoutube(id: string): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('vídeo inválido');
+  const { ip } = pareada();
+  await shellTv(ip, 'input keyevent 224'); // acorda (sai do descanso de tela)
+  await espera(800);
+  await shellTv(ip, `am start -a android.intent.action.VIEW -d "https://www.youtube.com/watch?v=${id}" -p com.amazon.firetv.youtube`);
+}
+
+export interface Tocando { app: string; pacote: string; titulo?: string; artista?: string; estado: 'tocando' | 'pausado' }
+const SESSOES_IGNORADAS = /^com\.amazon\.(vizzini|alexamediaplayer)/;
+
+export async function oQueEstaTocando(): Promise<Tocando | null> {
+  const { ip } = pareada();
+  const saida = await shellTv(ip, 'dumpsys media_session');
+  // cada sessão: "package=..." seguido de "state=PlaybackState {state=N" e "description=título, artista, álbum"
+  const sessoes: Array<{ pacote: string; estado: number; ativa: boolean; titulo?: string; artista?: string }> = [];
+  let atual: (typeof sessoes)[number] | null = null;
+  for (const linha of saida.split(/\r?\n/)) {
+    const pk = linha.match(/^\s*package=(\S+)/);
+    if (pk) { atual = { pacote: pk[1], estado: 0, ativa: false }; sessoes.push(atual); continue; }
+    if (atual && /^\s*active=true/.test(linha)) atual.ativa = true;
+    if (!atual) continue;
+    const st = linha.match(/state=PlaybackState \{state=(\d+)/);
+    if (st) atual.estado = parseInt(st[1], 10);
+    const ds = linha.match(/description=(.*)$/);
+    if (ds) {
+      const [t, a] = ds[1].split(', ').map(x => x.trim());
+      if (t && t !== 'null') atual.titulo = t;
+      if (a && a !== 'null') atual.artista = a;
+    }
+  }
+  // active=false = sessão velha (ex.: vídeo que já acabou continua com state=3)
+  const validas = sessoes.filter(x => x.ativa && !SESSOES_IGNORADAS.test(x.pacote) && x.titulo);
+  const s = validas.find(x => x.estado === 3) || validas.find(x => x.estado === 2);
+  if (!s) return null;
+  const apps = await listarApps().catch(() => [] as AppTv[]);
+  const app = apps.find(a => a.id === s.pacote)?.nome || s.pacote.split('.').slice(-2).join(' ');
+  return { app, pacote: s.pacote, titulo: s.titulo, artista: s.artista, estado: s.estado === 3 ? 'tocando' : 'pausado' };
+}
+
+// Imagens que o handler do WhatsApp deve mandar junto com a resposta (chave = remetente)
+const imagensPendentes = new Map<string, Buffer>();
+export function tirarImagemPendente(from: string): Buffer | undefined {
+  const img = imagensPendentes.get(from);
+  imagensPendentes.delete(from);
+  return img;
 }
 
 export async function enviarTecla(nome: string): Promise<Resp> {
@@ -221,8 +296,10 @@ export async function enviarTecla(nome: string): Promise<Resp> {
 
 export async function enviarMidia(nome: string): Promise<Resp> {
   if (!MIDIA_PERMITIDA.has(nome)) throw new Error('ação de mídia inválida');
-  const { ip, token } = pareada();
-  return reqAcordando(ip, `/v1/media?action=${encodeURIComponent(nome)}`, { token });
+  const { ip } = pareada();
+  // pela API o play/pause se comporta como alternância (um "pause" chegou a dar play no Spotify);
+  // as teclas de mídia do Android são exatas: 126 = tocar, 127 = pausar, 85 = alternar
+  return teclaAdb(ip, ({ play: 126, pause: 127, playpause: 85 } as Record<string, number>)[nome]);
 }
 
 export interface AppTv { id: string; nome: string; icone?: string }
@@ -388,7 +465,8 @@ function ajuda(apps: AppTv[]): string {
     '',
     '*Mídia:* tv pausa · tv play',
     '*Navegar:* tv cima/baixo/esquerda/direita (pode pôr número: _tv direita 3_) · tv ok · tv volta · tv home · tv menu',
-    '*Outros:* tv volume + · tv volume - · tv mudo · tv desliga · tv liga',
+    '*Extras:* tv print _(foto da tela)_ · tv tocando · tv <link do YouTube>',
+    '*Outros:* tv desliga · tv liga',
     '*Controle no celular:* tv link · tv novo link _(o antigo para de funcionar)_',
   );
   return linhas.join('\n');
@@ -396,11 +474,11 @@ function ajuda(apps: AppTv[]): string {
 
 const falhou = (r: Resp) => r.status !== 200;
 
-export async function handleComandoTv(message: string): Promise<string> {
-  // "me manda o link do controle" também cai aqui
-  if (!/^\s*tv\b/i.test(message)) return linkResposta(false);
+export async function handleComandoTv(message: string, from = ''): Promise<string> {
+  if (!/^\s*tv\b/i.test(message)) return ajuda([]);
 
-  const resto = sem(message.replace(/^\s*tv\b/i, ''));
+  const original = message.replace(/^\s*tv\b/i, '').trim(); // sem normalizar: id do YouTube diferencia maiúsculas
+  const resto = sem(original);
 
   if (resto === 'link' || resto === 'controle' || resto === 'link do controle') return linkResposta(false);
   if (resto === 'novo link' || resto === 'trocar link' || resto === 'link novo') return linkResposta(true);
@@ -410,6 +488,30 @@ export async function handleComandoTv(message: string): Promise<string> {
       let apps: AppTv[] = [];
       try { apps = await listarApps(); } catch { /* ajuda sem lista */ }
       return ajuda(apps);
+    }
+
+    // tv <link do YouTube>
+    const yt = idYoutube(original);
+    if (yt) {
+      await tocarYoutube(yt);
+      return '▶️ Abrindo o vídeo no YouTube da TV';
+    }
+    if (/^https?:\/\//.test(original)) return '🤔 Por enquanto só abro links do YouTube na TV.';
+
+    // tv print / tv foto / tv tela
+    if (/^(print|foto|tela|screenshot|captura)( da tela)?$/.test(resto)) {
+      const png = await fotoDaTela();
+      if (from) imagensPendentes.set(from, png);
+      const t = await oQueEstaTocando().catch(() => null);
+      return t ? `📸 Tela da TV — ${t.estado === 'tocando' ? '▶️' : '⏸️'} ${t.app}${t.titulo ? `: ${t.titulo}` : ''}` : '📸 Tela da TV';
+    }
+
+    // tv tocando / tv o que ta passando
+    if (/^(tocando|passando|o que (ta|esta) (tocando|passando)|o que toca|oq ta (tocando|passando)|agora)\??$/.test(resto)) {
+      const t = await oQueEstaTocando();
+      if (!t) return '📺 Nada tocando agora.';
+      return `${t.estado === 'tocando' ? '▶️ Tocando' : '⏸️ Pausado'} no *${t.app}*` +
+        (t.titulo ? `\n*${t.titulo}*` : '') + (t.artista ? `\n${t.artista}` : '');
     }
 
     if (resto === 'apps' || resto === 'aplicativos') {
@@ -466,6 +568,7 @@ export async function handleComandoTv(message: string): Promise<string> {
     if (e?.message === 'TOKEN_RECUSADO') {
       return `📺 A TV não aceita mais o pareamento. Conecte de novo pelo controle (⚙️):\n${obterLink(false)}`;
     }
+    if (/^Autorize este PC/.test(e?.message ?? '')) return `📺 ${e.message}`;
     console.error('[FireTV] erro:', e?.message);
     return '📺 Não consegui falar com a TV. Ela está ligada e na mesma rede do PC do bot?';
   }

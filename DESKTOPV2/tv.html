@@ -32,6 +32,18 @@
   .luz { width: 8px; height: 8px; border-radius: 50%; background: var(--suave); flex: none; transition: background .15s; }
   .luz.ok { background: var(--ok); } .luz.erro { background: var(--erro); } .luz.aviso { background: var(--aviso); }
   .engrenagem { width: 44px; height: 44px; border-radius: 50%; flex: none; }
+  .tocando { display: flex; align-items: center; gap: 8px; margin: -8px 0 18px; padding: 10px 12px; border-radius: 14px;
+    background: var(--tecla); font-size: 12px; color: var(--suave); min-height: 20px; }
+  .tocando[hidden] { display: none; }
+  .tocando b { color: var(--texto); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tocando .txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .tocando .txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .yt { display: flex; gap: 8px; margin-top: 22px; }
+  .yt input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
+    border-radius: 14px; padding: 12px; font: inherit; font-size: 13px; user-select: text; }
+  .yt input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
+  .yt button { width: 48px; border-radius: 14px; background: #e33; color: #fff; flex: none; }
+  .yt-msg { font-size: 12px; color: var(--suave); margin-top: 6px; min-height: 16px; }
 
   button { font: inherit; color: inherit; border: 0; background: var(--tecla); cursor: pointer;
     display: grid; place-items: center; transition: background .08s, transform .08s; }
@@ -120,6 +132,8 @@
     </button>
   </div>
 
+  <div class="tocando" id="tocando" hidden aria-live="polite"></div>
+
   <div class="area-controle">
     <div class="linha">
       <button class="redondo" data-t="power" aria-label="Ligar/desligar" title="Ligar/desligar">
@@ -167,6 +181,13 @@
       <button class="pilula" data-t="volume_up" data-repete aria-label="Volume mais">
         <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
     </div>
+
+    <form class="yt" id="ytForm" autocomplete="off">
+      <input id="ytUrl" type="url" inputmode="url" placeholder="Cole um link do YouTube" aria-label="Link do YouTube">
+      <button type="submit" aria-label="Tocar na TV" title="Tocar na TV">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7Z" fill="currentColor"/></svg></button>
+    </form>
+    <div class="yt-msg" id="ytMsg" role="status"></div>
 
     <div class="apps-titulo">Apps</div>
     <div class="apps" id="apps"><div class="apps-vazio">…</div></div>
@@ -262,8 +283,42 @@
       c.appendChild(b);
       $('atual').appendChild(c);
       carregarApps();
+      atualizarTocando();
     } catch (e) { tratarErro(e); }
   }
+
+  // ── tocando agora ────────────────────────────────────────────────────────
+  async function atualizarTocando() {
+    const caixa = $('tocando');
+    if (!conectada) { caixa.hidden = true; return; }
+    try {
+      const { tocando: t } = await chamar('tocando');
+      if (!t) { caixa.hidden = true; return; }
+      caixa.replaceChildren();
+      const icone = document.createElement('span'); icone.textContent = t.estado === 'tocando' ? '▶️' : '⏸️';
+      const txt = document.createElement('div'); txt.className = 'txt';
+      const l1 = document.createElement('b'); l1.textContent = t.titulo || t.app;
+      const l2 = document.createElement('span'); l2.textContent = [t.artista, t.app].filter(Boolean).join(' · ');
+      txt.append(l1, l2); caixa.append(icone, txt);
+      caixa.hidden = false;
+    } catch { caixa.hidden = true; }
+  }
+  setInterval(() => { if (!document.hidden) atualizarTocando(); }, 15000);
+
+  // ── YouTube por link ─────────────────────────────────────────────────────
+  $('ytForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = $('ytUrl').value.trim();
+    const m = $('ytMsg');
+    if (!/(youtube\.com|youtu\.be)\//i.test(url)) { m.textContent = 'Cole um link do YouTube (youtube.com ou youtu.be).'; return; }
+    m.textContent = 'Abrindo na TV…';
+    try {
+      await chamar('youtube', { url });
+      m.textContent = '▶️ Tocando na TV';
+      $('ytUrl').value = '';
+      setTimeout(atualizarTocando, 6000);
+    } catch (err) { m.textContent = err.message; if (err.status === 404) tratarErro(err); }
+  });
 
   function cartao(t1, t2) {
     const c = document.createElement('div');
@@ -277,19 +332,19 @@
   }
 
   // ── comandos ─────────────────────────────────────────────────────────────
-  let tocando = false;
   async function enviar(acao, args) {
     if (!conectada) { abrirPainel(); return; }
     try {
       await chamar(acao, args);
       $('luz').className = 'luz ok';
+      if (acao === 'midia' || acao === 'abrir') setTimeout(atualizarTocando, 2500);
       if (navigator.vibrate) navigator.vibrate(12);
     } catch (e) { tratarErro(e); }
   }
   function acionar(btn) {
     if (btn.dataset.t) return enviar('tecla', { nome: btn.dataset.t });
     if (btn.dataset.m) return enviar('midia', { nome: btn.dataset.m });
-    if ('playpause' in btn.dataset) { tocando = !tocando; return enviar('midia', { nome: tocando ? 'play' : 'pause' }); }
+    if ('playpause' in btn.dataset) return enviar('midia', { nome: 'playpause' });
   }
 
   // Alexa: segura = ouvindo; solta = fecha

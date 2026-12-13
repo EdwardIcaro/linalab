@@ -10,6 +10,7 @@
  */
 
 import {
+  oQueEstaTocando, tocarYoutube, idYoutube,
   linkTokenValido, statusTv, enviarTecla, enviarMidia, listarApps, abrirApp,
   descobrirTvs, pedirPin, confirmarPin, desconectarTv,
 } from './fireTvService';
@@ -37,6 +38,13 @@ async function executar(p: Pedido): Promise<unknown> {
     case 'pedirPin':    await pedirPin(String(a.ip)); return { ok: true };
     case 'confirmarPin':return confirmarPin(String(a.ip), String(a.pin ?? ''));
     case 'desconectar': desconectarTv(); return { ok: true };
+    case 'tocando':     return { tocando: await oQueEstaTocando() };
+    case 'youtube': {
+      const id = idYoutube(String(a.url ?? ''));
+      if (!id) throw new Error('Cole um link do YouTube (youtube.com ou youtu.be).');
+      await tocarYoutube(id);
+      return { ok: true };
+    }
     default: throw new Error('ação desconhecida');
   }
 }
