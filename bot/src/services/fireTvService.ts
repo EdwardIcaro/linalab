@@ -17,6 +17,7 @@ import dgram from 'dgram';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 
 const API_KEY = '0987654321';
 const agent = new https.Agent({ rejectUnauthorized: false }); // só para a TV (cert autoassinado)
@@ -228,13 +229,12 @@ export function descobrirTvs(ms = 3500): Promise<TvEncontrada[]> {
   return new Promise(resolve => {
     const achadas = new Map<string, TvEncontrada>();
     const consultas: Promise<void>[] = [];
-    const sock = dgram.createSocket('udp4');
     const msg = Buffer.from(
       'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n' +
       'ST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n',
     );
     const vistos = new Set<string>();
-    sock.on('message', (m, rinfo) => {
+    const aoReceber = (m: Buffer, rinfo: dgram.RemoteInfo) => {
       const loc = (m.toString().match(/LOCATION:\s*(\S+)/i) || [])[1];
       if (!loc || vistos.has(loc)) return;
       vistos.add(loc);
@@ -251,14 +251,26 @@ export function descobrirTvs(ms = 3500): Promise<TvEncontrada[]> {
           });
         }).on('error', () => fim()).on('timeout', function (this: any) { this.destroy(); fim(); });
       }));
-    });
-    sock.on('error', () => { /* rede sem multicast */ });
-    sock.bind(() => {
-      sock.send(msg, 1900, '239.255.255.250');
-      setTimeout(() => sock.send(msg, 1900, '239.255.255.250'), 600);
+    };
+    // Um socket por placa de rede: sem isso o Windows manda o multicast pela placa
+    // "padrão" (Hamachi/WSL no PC da Lina) e a TV nunca recebe a busca.
+    const ips = Object.values(os.networkInterfaces()).flat()
+      .filter((a): a is os.NetworkInterfaceInfo => !!a && a.family === 'IPv4' && !a.internal)
+      .map(a => a.address);
+    const socks = (ips.length ? ips : [undefined]).map(ip => {
+      const sock = dgram.createSocket('udp4');
+      sock.on('message', aoReceber);
+      sock.on('error', () => { /* placa sem multicast */ });
+      sock.bind(0, ip, () => {
+        try { if (ip) sock.setMulticastInterface(ip); } catch { /* ignora */ }
+        const enviar = () => { try { sock.send(msg, 1900, '239.255.255.250'); } catch { /* fechado */ } };
+        enviar();
+        setTimeout(enviar, 600);
+      });
+      return sock;
     });
     setTimeout(async () => {
-      try { sock.close(); } catch { /* já fechado */ }
+      for (const sock of socks) { try { sock.close(); } catch { /* já fechado */ } }
       await Promise.all(consultas);
       ultimasEncontradas.clear();
       for (const tv of achadas.values()) ultimasEncontradas.set(tv.ip, tv);
