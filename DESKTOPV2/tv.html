@@ -43,6 +43,12 @@
     border-radius: 14px; padding: 12px; font: inherit; font-size: 13px; user-select: text; }
   .yt input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
   .yt button { width: 48px; border-radius: 14px; background: #e33; color: #fff; flex: none; }
+  .teclado { display: flex; gap: 8px; margin-top: 14px; }
+  .teclado input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--tecla-ativa); color: var(--texto);
+    border-radius: 14px; padding: 12px; font: inherit; font-size: 13px; user-select: text; }
+  .teclado input:focus { outline: 2px solid var(--destaque); outline-offset: 1px; }
+  .teclado button { width: 44px; border-radius: 14px; flex: none; }
+  .teclado button.enviar { background: var(--destaque); color: #1a1205; }
   .yt-msg { font-size: 12px; color: var(--suave); margin-top: 6px; min-height: 16px; }
 
   button { font: inherit; color: inherit; border: 0; background: var(--tecla); cursor: pointer;
@@ -189,6 +195,16 @@
     </form>
     <div class="yt-msg" id="ytMsg" role="status"></div>
 
+    <form class="teclado" id="tecForm" autocomplete="off">
+      <input id="tecTexto" type="text" maxlength="120" placeholder="Digitar na TV" aria-label="Texto para digitar na TV" enterkeyhint="send">
+      <button type="submit" class="enviar" aria-label="Enviar texto" title="Enviar texto">
+        <svg viewBox="0 0 24 24"><path d="M4 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
+      <button type="button" data-t="apagar" data-repete aria-label="Apagar" title="Apagar (⌫)">
+        <svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12Z"/><path d="m17 9-6 6M11 9l6 6"/></svg></button>
+      <button type="button" data-t="enter" aria-label="Pesquisar (Enter)" title="Pesquisar (Enter)">
+        <svg viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="m9 11-4 4 4 4"/></svg></button>
+    </form>
+
     <div class="apps-titulo">Apps</div>
     <div class="apps" id="apps"><div class="apps-vazio">…</div></div>
   </div>
@@ -305,6 +321,20 @@
   }
   setInterval(() => { if (!document.hidden) atualizarTocando(); }, 15000);
 
+  // ── teclado ──────────────────────────────────────────────────────────────
+  $('tecForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const campo = $('tecTexto');
+    const texto = campo.value.trim();
+    const m = $('ytMsg');
+    if (!texto) return;
+    try {
+      const r = await chamar('texto', { texto });
+      m.textContent = `⌨️ Digitado: ${r.enviado}`;
+      campo.value = '';
+    } catch (err) { m.textContent = err.message; if (err.status === 404) tratarErro(err); }
+  });
+
   // ── YouTube por link ─────────────────────────────────────────────────────
   $('ytForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -359,7 +389,7 @@
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, pararVoz));
 
-  document.querySelectorAll('.area-controle button:not([data-voz])').forEach((btn) => {
+  document.querySelectorAll('.area-controle button[data-t], .area-controle button[data-m], .area-controle button[data-playpause]').forEach((btn) => {
     let espera, repete;
     const parar = () => { clearTimeout(espera); clearInterval(repete); btn.classList.remove('apertado'); };
     btn.addEventListener('pointerdown', (e) => {
@@ -377,6 +407,7 @@
   };
   document.addEventListener('keydown', (e) => {
     if ($('folha').classList.contains('aberta')) { if (e.key === 'Escape') fecharPainel(); return; }
+    if (e.target.closest && e.target.closest('input, textarea')) return; // digitando num campo: sem atalhos
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     let btn;
     if (k === ' ') btn = document.querySelector('[data-playpause]');

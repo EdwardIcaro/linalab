@@ -169,7 +169,7 @@ function pareada(): { ip: string; token: string } {
 }
 
 export const TECLAS_PERMITIDAS = new Set(['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'select', 'home', 'back',
-  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim']);
+  'menu', 'volume_up', 'volume_down', 'mute', 'power', 'sleep', 'wakeup', 'rewind', 'voz_inicio', 'voz_fim', 'apagar', 'enter']);
 export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'playpause']);
 
 // A API HTTP responde "OK" para volume/energia mas não faz nada (isVolumeControlsSupported:false),
@@ -179,6 +179,7 @@ export const MIDIA_PERMITIDA = new Set(['play', 'pause', 'playpause']);
 // e KEYCODE_POWER/SEARCH são ignorados quando injetados. "power" alterna dormir/acordar.
 const TECLAS_ADB: Record<string, number> = {
   volume_up: 24, volume_down: 25, mute: 164, sleep: 223, wakeup: 224,
+  apagar: 67, enter: 66, // teclado: ⌫ e ↵
 };
 const POWER_ALTERNA = 'if dumpsys power | grep -q "Display Power: state=ON"; then input keyevent 223; else input keyevent 224; fi';
 
@@ -272,6 +273,24 @@ export async function oQueEstaTocando(): Promise<Tocando | null> {
   const apps = await listarApps().catch(() => [] as AppTv[]);
   const app = apps.find(a => a.id === s.pacote)?.nome || s.pacote.split('.').slice(-2).join(' ');
   return { app, pacote: s.pacote, titulo: s.titulo, artista: s.artista, estado: s.estado === 3 ? 'tocando' : 'pausado' };
+}
+
+// Digita no campo de texto aberto na TV (busca do YouTube/Netflix, login…). Vai por
+// "adb shell input text", que funciona tanto no teclado da Amazon quanto nos teclados
+// próprios dos apps. O input text só aceita ASCII: tira acentos e fica numa lista
+// fechada de caracteres (sem aspas, %, $, `, \ etc. — nada que o shell interprete).
+export function limparTexto(texto: string): string {
+  return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 .,!?@:_\-\/]/g, '').replace(/\s+/g, ' ').slice(0, 120);
+}
+
+export async function digitarTexto(texto: string): Promise<string> {
+  const limpo = limparTexto(texto);
+  if (!limpo.trim()) throw new Error('Digite letras ou números.');
+  const { ip } = pareada();
+  // espaço vira %s (sintaxe do input text); aspas simples protegem o resto no shell
+  await shellTv(ip, `input text '${limpo.replace(/ /g, '%s')}'`);
+  return limpo;
 }
 
 // Imagens que o handler do WhatsApp deve mandar junto com a resposta (chave = remetente)
@@ -441,7 +460,7 @@ const TECLAS: Array<[RegExp, string, string]> = [
   [/^(baixo|desce|descer|down)$/,            'dpad_down',   '⬇️'],
   [/^(esquerda|esq|left)$/,                  'dpad_left',   '⬅️'],
   [/^(direita|dir|right)$/,                  'dpad_right',  '➡️'],
-  [/^(ok|enter|seleciona|selecionar|confirma)$/, 'select',  '🆗'],
+  [/^(ok|seleciona|selecionar|confirma)$/, 'select',  '🆗'],
   [/^(volta|voltar|back|retorna)$/,          'back',        '↩️ Voltar'],
   [/^(home|inicio|tela inicial)$/,           'home',        '🏠 Início'],
   [/^(menu|opcoes)$/,                        'menu',        '☰ Menu'],
@@ -451,6 +470,8 @@ const TECLAS: Array<[RegExp, string, string]> = [
   [/^(volume\s*-|abaixa|abaixar|mais baixo|vol\s*-)$/,    'volume_down', '🔉 Volume −'],
   [/^(mudo|muta|mute|silencio)$/,            'mute',        '🔇 Mudo'],
   [/^(retrocede|retroceder|rebobina|rewind)$/, 'rewind',    '⏪'],
+  [/^(apaga|apagar|backspace)$/,             'apagar',      '⌫'],
+  [/^(enter|pesquisar|buscar)$/,             'enter',       '↵'],
 ];
 const MIDIA: Array<[RegExp, string, string]> = [
   [/^(play|continua|continuar|despausa|toca|tocar)$/, 'play',  '▶️ Play'],
@@ -466,6 +487,7 @@ function ajuda(apps: AppTv[]): string {
     '*Mídia:* tv pausa · tv play',
     '*Navegar:* tv cima/baixo/esquerda/direita (pode pôr número: _tv direita 3_) · tv ok · tv volta · tv home · tv menu',
     '*Extras:* tv print _(foto da tela)_ · tv tocando · tv <link do YouTube>',
+    '*Teclado:* tv digita <texto> _(com a busca aberta na TV)_ · tv apagar · tv enter',
     '*Outros:* tv desliga · tv liga',
     '*Controle no celular:* tv link · tv novo link _(o antigo para de funcionar)_',
   );
@@ -504,6 +526,13 @@ export async function handleComandoTv(message: string, from = ''): Promise<strin
       if (from) imagensPendentes.set(from, png);
       const t = await oQueEstaTocando().catch(() => null);
       return t ? `📸 Tela da TV — ${t.estado === 'tocando' ? '▶️' : '⏸️'} ${t.app}${t.titulo ? `: ${t.titulo}` : ''}` : '📸 Tela da TV';
+    }
+
+    // tv digita <texto> — escreve no campo aberto na TV
+    const dig = original.match(/^(?:digita|digitar|digite|escreve|escrever|escreva|texto)\s+(.+)$/i);
+    if (dig) {
+      const enviado = await digitarTexto(dig[1]);
+      return `⌨️ Digitei: _${enviado}_`;
     }
 
     // tv tocando / tv o que ta passando
