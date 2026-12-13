@@ -16,6 +16,7 @@ import { registrarEvento, formatarErro } from './ownerNotificationService';
 import { identifyWhatsAppUser, hasPermission, getDeniedAccessMessage, getPermissionDeniedMessage, DEFAULT_LAVADOR_FEATURES, type WhatsAppUser } from './whatsappAuthService';
 import { getContext, setContext, clearContext, detectEmpresaNoTexto } from './adminContextStore';
 import { handleOwnerModeMessage } from './ownerModeService';
+import { ehComandoTv, podeControlarTv, handleComandoTv } from './fireTvService';
 import { gerarPixParaOrdem } from './pixService';
 import { sendImageBuffer } from './baileyService';
 import { getWorkdayRangeBRT, getDateRangeBRT, getFixedDayRangeBRT, getTodayFixedRangeBRT, getTodayStrBRT, getMonthRangeBRT, getTodayRangeBRT } from '../utils/dateUtils';
@@ -753,6 +754,11 @@ export async function handleIncomingMessage(
 
     if (user.type === 'unknown') {
       return getDeniedAccessMessage(user);
+    }
+
+    // ── CONTROLE DA TV (Fire TV) — só o dono; "tv netflix", "tv pausa"… ───────
+    if (user.type === 'admin' && ehComandoTv(message) && podeControlarTv(from, user.telefone)) {
+      return handleComandoTv(message);
     }
 
     // ── MEMÓRIA LONGA: "lembra que…", "o que você lembra de mim?", "esquece…" ──
