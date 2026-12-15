@@ -737,9 +737,25 @@ export async function handleComandoTv(message: string, from = ''): Promise<strin
   }
 }
 
+/** Mesmo link, mas direto no PC do bot (só funciona no Wi-Fi de casa, e é mais rápido). */
+export function linkLocalTv(): string | null {
+  if (process.env.FIRETV_LOCAL === '0') return null;
+  const porta = Number(process.env.FIRETV_LOCAL_PORTA || 8765);
+  for (const lista of Object.values(os.networkInterfaces())) {
+    for (const i of lista ?? []) {
+      if (i.family === 'IPv4' && !i.internal && /^(192\.168|10)\./.test(i.address)) {
+        return `http://${i.address}:${porta}/tv/${carregar().linkToken}`;
+      }
+    }
+  }
+  return null;
+}
+
 function linkResposta(novo: boolean): string {
   const url = obterLink(novo);
+  const local = linkLocalTv();
+  const casa = local ? `\n\n🏠 *No Wi-Fi de casa (mais rápido):*\n${local}` : '';
   return novo
-    ? `🔄 *Novo link do controle* (o anterior parou de funcionar):\n${url}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser._`
-    : `📺 *Controle da TV:*\n${url}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser. Pra invalidar: "tv novo link"._`;
+    ? `🔄 *Novo link do controle* (o anterior parou de funcionar):\n${url}${casa}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser._`
+    : `📺 *Controle da TV:*\n${url}${casa}\n\n_Quem tiver esse link controla a TV — mande só pra quem você quiser. Pra invalidar: "tv novo link"._`;
 }

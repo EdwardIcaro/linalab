@@ -20,9 +20,9 @@ const BACKEND = (process.env.BACKEND_URL || 'https://linacraft.up.railway.app').
 const SECRET = process.env.BOT_SECRET || '';
 const SILENCIO_MAX_MS = 45_000; // backend manda ping a cada 15s; sem nada por 45s = conexão morta
 
-interface Pedido { id: string; token: string; acao: string; args?: Record<string, any> }
+export interface Pedido { id: string; token: string; acao: string; args?: Record<string, any> }
 
-async function executar(p: Pedido): Promise<unknown> {
+export async function executar(p: Pedido): Promise<unknown> {
   if (!linkTokenValido(p.token)) throw Object.assign(new Error('Link inválido ou trocado.'), { codigo: 'TOKEN' });
   const a = p.args ?? {};
   const ok = (r: { status: number }) => {

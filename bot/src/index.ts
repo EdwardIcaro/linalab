@@ -52,6 +52,7 @@ import {
 
 import { botAuth } from './middleware/botAuth';
 import { iniciarRelayTv } from './services/fireTvRelay';
+import { iniciarControleLocal } from './services/fireTvLocal';
 import { scheduleCleanupReports } from './cron/cleanupReports';
 import { scheduleRelatorioFinanceiroMensal } from './cron/relatorioFinanceiroMensal';
 import { gerarRelatorioMensal } from './services/relatorioFinanceiroService';
@@ -322,6 +323,7 @@ async function startBot() {
 
     scheduleCleanupReports();
     scheduleRelatorioFinanceiroMensal();
+    iniciarControleLocal(); // mesmo controle direto na rede de casa (:8765)
     iniciarRelayTv(); // link do controle da TV (canal de saída com o backend, sem ngrok)
 
     // Restaurar sessão WhatsApp salva no banco
