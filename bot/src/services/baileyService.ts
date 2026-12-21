@@ -9,6 +9,7 @@ import pino from 'pino';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import { AUTH_BASE } from '../utils/authBase';
+import { jidParaEnvio, telefoneDoLid } from '../utils/waJid';
 import prisma from '../db';
 import { registrarEnvio, ouvirRecibos, type MetaEnvio } from './mensagemLog';
 import { handleIncomingMessage, handleIncomingImage, handleIncomingAudio, handleDpPontoKeyword, handleDpLocation, handleDpEspelho } from './whatsappCommandHandler';
@@ -400,6 +401,11 @@ export async function initBaileys(): Promise<void> {
         if (message.key.fromMe || isJidBroadcast(message.key.remoteJid!)) return;
 
         const rawFrom = message.key.remoteJid!;
+        // v7: quem chega por @lid traz o telefone em key.remoteJidAlt — alimenta o mapa
+        if (rawFrom.endsWith('@lid') && !lidToPhone.has(rawFrom.split('@')[0])) {
+          const tel = await telefoneDoLid(sock, message.key);
+          if (tel) lidToPhone.set(rawFrom.split('@')[0], tel);
+        }
         const text    =
           message.message?.conversation ||
           message.message?.extendedTextMessage?.text || '';
@@ -754,7 +760,7 @@ async function enviarTexto(to: string, text: string): Promise<any> {
       jid = `${cleanPhone}@s.whatsapp.net`;
     }
   }
-  return globalSocket.sendMessage(jid, { text });
+  return globalSocket.sendMessage(await jidParaEnvio(globalSocket, jid), { text });
 }
 
 export async function sendImageBuffer(to: string, imageBuffer: Buffer, caption?: string, meta?: MetaEnvio): Promise<void> {
@@ -762,7 +768,7 @@ export async function sendImageBuffer(to: string, imageBuffer: Buffer, caption?:
   const texto = `🖼️ Imagem${caption ? ' — ' + caption : ''}`;
   try {
     if (!globalSocket) throw new Error('Bot Lina não está conectado');
-    const r = await globalSocket.sendMessage(jid, { image: imageBuffer, caption: caption ?? '', mimetype: 'image/png' });
+    const r = await globalSocket.sendMessage(await jidParaEnvio(globalSocket, jid), { image: imageBuffer, caption: caption ?? '', mimetype: 'image/png' });
     await registrarEnvio({ canal: 'LINA', meta, destino: jid, texto, midia: true, waMessageId: r?.key?.id });
   } catch (err) {
     await registrarEnvio({ canal: 'LINA', meta, destino: jid, texto, midia: true, erro: err });
@@ -775,7 +781,7 @@ export async function sendMessageAndCaptureJid(toPhone: string, text: string): P
   try {
     const cleanPhone = toPhone.replace(/\D/g, '');
     const jid        = `${cleanPhone}@s.whatsapp.net`;
-    const result     = await globalSocket.sendMessage(jid, { text });
+    const result     = await globalSocket.sendMessage(await jidParaEnvio(globalSocket, jid), { text });
     const actualJid  = result?.key?.remoteJid;
     await registrarEnvio({ canal: 'LINA', meta: { tipo: 'CONFIRMAR_NUMERO' }, destino: actualJid || jid, texto: text, waMessageId: result?.key?.id });
     if (actualJid?.endsWith('@lid')) {

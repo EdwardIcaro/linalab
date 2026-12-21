@@ -11,6 +11,7 @@ import pino from 'pino';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import { AUTH_BASE } from '../utils/authBase';
+import { jidParaEnvio } from '../utils/waJid';
 import prisma from '../db';
 import { registrarEnvio, ouvirRecibos } from './mensagemLog';
 
@@ -402,7 +403,7 @@ async function enviarDaEmpresa(empresaId: string, telefone: string, texto: strin
   const results = await st.socket.onWhatsApp(digits);
   const found   = Array.isArray(results) ? results[0] : results;
   if (!found?.exists) throw new Error(`Número ${telefone} não encontrado no WhatsApp`);
-  const r = await st.socket.sendMessage(found.jid ?? jid, { text: texto });
+  const r = await st.socket.sendMessage(await jidParaEnvio(st.socket, found.jid ?? jid), { text: texto });
   if (r?.key?.id && r.message) guardarEnviada(r.key.id, r.message);
   return r;
 }
