@@ -997,21 +997,21 @@ export async function handleIncomingMessage(
       /\b(das?\s+duas?|de\s+todas?|ambas?|as\s+duas?|todas?\s+(?:as\s+)?empresas?|os\s+dois|todo[as]?\s*mundo|ambas?\s+empresas?)\b/i.test(message);
 
     if (isMultiEmpresaRequest) {
-      const rangeM  = parseDateRangeFromMessage(message);
-      const dateM   = parseDateFromMessage(message);
-      const isCaixa = /\bcaixa\b/.test(command);
-      const isLavs  = /\blavadores?\b/.test(command);
+      // "as duas" respondendo ao menu de empresa: o pedido de verdade é o que ficou pendente
+      // ("relatório de hoje", "fechamento do caixa"...). Antes ele era descartado e vinha
+      // sempre o mesmo resumo curto.
+      const pendingMsg = pendingCommands.get(from);
+      const pedido = pendingMsg && pendingMsg.trim().toLowerCase() !== command ? `${pendingMsg} ${message}` : message;
+      const pedidoCmd = pedido.trim().toLowerCase();
 
-      const blocos = await Promise.all(empresas.map(async e => {
-        let r: string;
-        if (rangeM)       r = await handleRelatorioPeriodo(rangeM.inicio, rangeM.fim, e.id);
-        else if (dateM)   r = await handleRelatorioData(dateM, e.id);
-        else if (isCaixa) r = await handleCaixaCommand(e.id);
-        else if (isLavs)  r = await handleLavadoresCommand(e.id);
-        else              r = await handleResumoCommand(e.id);
-        return `━━ *${e.nome}* ━━\n${r}`;
-      }));
+      const ehConsulta = /resumo|relat[oó]rio|detalh|caixa|fechament|lavadores?|sa[íi]das?|hoje|ontem|semana|m[eê]s|como\s+(foi|t[aá]|est[aá])|movimento|\d{1,2}\/\d{1,2}/i.test(pedido);
+      if (pendingMsg && !ehConsulta) {
+        // Pedido que mexe em dado (lançar saída etc.) — esse é uma empresa por vez
+        return buildEmpresaMenu(empresas, `Esse pedido eu faço em uma empresa por vez. Qual delas?`);
+      }
+      pendingCommands.delete(from);
 
+      const blocos = await Promise.all(empresas.map(async e => `━━ *${e.nome}* ━━\n${await consultaPorEmpresa(pedido, pedidoCmd, e.id)}`));
       return blocos.join('\n\n');
     }
 
@@ -1101,13 +1101,14 @@ export async function handleIncomingMessage(
     // "tem conta vencendo essa semana?" / "quanto saiu de despesa semana passada?" falam de outro
     // assunto — vão pra IA (que tem ferramenta pra cada um) em vez do relatório geral do período.
     const outroAssunto = /\b(contas?|despesas?|sa[ií]u|gast[eoa]|comiss|vales?|localiza|dev[eo]|pagar|caixa|clientes?|ordens?)\b/i.test(message);
-    const isRelatorioRequest = !outroAssunto && /resumo|relat[oó]rio|detalhe|semanal|semana/.test(command);
+    const isRelatorioRequest = !outroAssunto && (/resumo|relat[oó]rio|detalh|semanal|semana|movimento/.test(command) || COMO_FOI_DIA.test(command));
     if (isRelatorioRequest || /^ontem$/.test(command)) {
       const range = parseDateRangeFromMessage(message);
       if (range) return handleRelatorioPeriodo(range.inicio, range.fim, empresaId);
       const date  = parseDateFromMessage(message);
       if (date)  return handleRelatorioData(date, empresaId);
-      if (/\b(mais\s+)?detalhes?\b/.test(command)) return handleRelatorioData(new Date(), empresaId);
+      // "relatório", "detalhes", "resumo detalhado", "como foi o dia" sem data = relatório completo de hoje
+      if (/detalh|relat[oó]rio|movimento/.test(command) || COMO_FOI_DIA.test(command)) return handleRelatorioData(new Date(), empresaId);
     }
 
     const isComissaoAberto = /comiss[aã][eo]s?\s*(em aberto|abertas?|pendentes?)/i.test(message) ||
@@ -1946,37 +1947,80 @@ async function recebeuResumoRecente(from: string, user: { jids?: string[] }): Pr
   } catch { return false; }
 }
 
+/** "como foi hoje?", "como tá o dia?", "como foi ontem" */
+const COMO_FOI_DIA = /\bcomo\s+(foi|t[aá]|est[aá]|anda)\s+(o\s+dia|hoje|ontem|o\s+movimento)\b/i;
+
+/**
+ * Consulta de leitura para uma empresa, usada no pedido "das duas/todas".
+ * Mesmo roteamento do admin com empresa escolhida, só que restrito a relatórios.
+ */
+async function consultaPorEmpresa(pedido: string, pedidoCmd: string, empresaId: string): Promise<string> {
+  const range = parseDateRangeFromMessage(pedido);
+  const date  = parseDateFromMessage(pedido);
+  if (/fechament/i.test(pedido)) return handleFechamentoCaixa(empresaId, date ?? new Date());
+  if (/^sa[íi]das?\b/i.test(pedido.trim())) {
+    const ini = range?.inicio ?? getFixedDayRangeBRT(new Date((date ?? new Date()).getTime() - 3 * 3600000).toISOString().split('T')[0]).start;
+    const fim = range?.fim ?? getFixedDayRangeBRT(new Date((date ?? new Date()).getTime() - 3 * 3600000).toISOString().split('T')[0]).end;
+    return handleSaidasDetalhadas(ini, fim, empresaId);
+  }
+  if (/\bcaixa\b/.test(pedidoCmd)) return handleCaixaCommand(empresaId);
+  if (/\blavadores?\b/.test(pedidoCmd)) return handleLavadoresCommand(empresaId);
+  if (range) return handleRelatorioPeriodo(range.inicio, range.fim, empresaId);
+  if (date)  return handleRelatorioData(date, empresaId);
+  if (/detalh|relat[oó]rio|movimento/.test(pedidoCmd) || COMO_FOI_DIA.test(pedidoCmd)) return handleRelatorioData(new Date(), empresaId);
+  return handleResumoCommand(empresaId);
+}
+
 async function handleRelatorioData(date: Date, empresaId: string): Promise<string> {
-  // Janela fixa 07:00–23:59 BRT da data solicitada
+  // Janela fixa 07:00–23:59 BRT da data solicitada — funciona a qualquer hora, não só depois do resumo das 20h
   const dateStr = new Date(date.getTime() - 3 * 3600000).toISOString().split('T')[0];
   const { start: inicio, end: fim } = getFixedDayRangeBRT(dateStr);
+  const ehHoje = dateStr === new Date(Date.now() - 3 * 3600000).toISOString().split('T')[0];
 
-  const ordens = await prisma.ordemServico.findMany({
-    where: { empresaId, status: 'FINALIZADO' as any, dataFim: { gte: inicio, lte: fim } },
-    include: {
-      veiculo:  { select: { modelo: true } },
-      lavador:  { select: { nome: true, comissao: true } },
-      ordemLavadores: { include: { lavador: { select: { nome: true, comissao: true } } } },
-      pagamentos: { select: { metodo: true, valor: true, status: true } },
-    },
-    orderBy: { dataFim: 'asc' },
-  });
+  const [ordens, abertas, saidas] = await Promise.all([
+    prisma.ordemServico.findMany({
+      where: { empresaId, status: 'FINALIZADO' as any, dataFim: { gte: inicio, lte: fim } },
+      include: {
+        veiculo:  { select: { modelo: true, placa: true } },
+        lavador:  { select: { nome: true, comissao: true } },
+        ordemLavadores: { include: { lavador: { select: { nome: true, comissao: true } } } },
+        pagamentos: { select: { metodo: true, valor: true, status: true } },
+      },
+      orderBy: { dataFim: 'asc' },
+    }),
+    // Ordens ainda no pátio (só faz sentido olhando o dia de hoje)
+    ehHoje
+      ? prisma.ordemServico.findMany({
+          where: { empresaId, status: { in: ['PENDENTE', 'EM_ANDAMENTO', 'AGUARDANDO_PAGAMENTO'] as any }, createdAt: { gte: inicio, lte: fim } },
+          select: { numeroOrdem: true, status: true, valorTotal: true, veiculo: { select: { modelo: true, placa: true } } },
+          orderBy: { createdAt: 'asc' },
+        })
+      : Promise.resolve([] as any[]),
+    prisma.caixaRegistro.findMany({
+      where: { empresaId, tipo: 'SAIDA', data: { gte: inicio, lte: fim } },
+      select: { descricao: true, valor: true, data: true },
+      orderBy: { data: 'asc' },
+    }),
+  ]);
 
-  if (ordens.length === 0) {
-    return `📋 Sem ordens registradas em ${inicio.toLocaleDateString('pt-BR')}.`;
-  }
-
-  const dataFmt = inicio.toLocaleDateString('pt-BR');
+  const dataFmt = inicio.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const diaSemana = nomeDiaSemana(inicio);
 
-  // Linha por ordem
+  if (ordens.length === 0 && abertas.length === 0 && saidas.length === 0) {
+    return `📋 Sem movimento registrado em ${dataFmt}.`;
+  }
+
+  const reais = (v: number) => `R$ ${v.toFixed(2)}`;
+  const nomeCarro = (v: { modelo: string | null; placa: string } | null) =>
+    v ? `${(v.modelo ?? 'Veículo').toUpperCase()} ${v.placa}` : 'ITEM AVULSO';
+
+  // Linha por ordem finalizada: hora · carro · valor · forma de pagamento
   let linhas = '';
   for (const o of ordens) {
-    const modelo = o.veiculo?.modelo ?? 'Item avulso';
     const pagMethods = o.pagamentos.length > 0
       ? o.pagamentos.map(p => formatarMetodo(p.metodo)).join('/')
       : 'PENDENTE';
-    linhas += `${modelo.toUpperCase()}: R$ ${o.valorTotal.toFixed(2)} · *${pagMethods}*\n`;
+    linhas += `${horaFormatadaBRTDp(o.dataFim!)} · ${nomeCarro(o.veiculo)}: ${reais(o.valorTotal)} · *${pagMethods}*\n`;
   }
 
   const total = faturamentoSemCortesia(ordens);
@@ -1994,41 +2038,81 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
     }
   }
   const pagamentosFmt = Object.entries(porMetodo)
-    .map(([m, v]) => `${m}: *R$ ${v.toFixed(2)}*`)
+    .map(([m, v]) => `${m}: *${reais(v)}*`)
     .join('\n');
 
   // Comissões por lavador — usa OrdemServicoLavador.ganho (já divide multi-lavador)
-  const comissoesPorLavador: Record<string, { taxa: number; total: number; itens: string[] }> = {};
+  const comissoesPorLavador: Record<string, { total: number; itens: string[] }> = {};
   for (const o of ordens) {
     const modelo = (o.veiculo?.modelo ?? 'Item avulso').toUpperCase();
     if (o.ordemLavadores.length > 0) {
       for (const ol of o.ordemLavadores) {
         const nome = ol.lavador.nome.trim(); // nome com espaço no fim quebra o *negrito*
-        if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: ol.lavador.comissao, total: 0, itens: [] };
+        if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { total: 0, itens: [] };
         comissoesPorLavador[nome].total += ol.ganho;
         comissoesPorLavador[nome].itens.push(`${modelo}: *${ol.ganho.toFixed(2)}*`);
       }
     } else if (o.lavador) {
       const nome = o.lavador.nome.trim();
       const comValor = (o as any).comissao ?? 0;
-      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: o.lavador.comissao, total: 0, itens: [] };
+      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { total: 0, itens: [] };
       comissoesPorLavador[nome].total += comValor;
       comissoesPorLavador[nome].itens.push(`${modelo}: *${comValor.toFixed(2)}*`);
     }
   }
+  const totalComissoes = Object.values(comissoesPorLavador).reduce((s, d) => s + d.total, 0);
 
   let comissoesFmt = '';
   for (const [nome, dados] of Object.entries(comissoesPorLavador)) {
-    comissoesFmt += `\n*${nome.toUpperCase()}*: *R$ ${dados.total.toFixed(2)}*\n`;
+    comissoesFmt += `\n*${nome.toUpperCase()}*: *${reais(dados.total)}*\n`;
     comissoesFmt += `(${dados.itens.join(' + ')})\n`;
   }
 
-  return `📋 *RELATÓRIO DE SERVIÇOS*\n` +
-    `_${dataFmt} - ${diaSemana}_\n\n` +
-    `${linhas}\n` +
-    `TOTAL: *R$ ${total.toFixed(2)}* | *${ordens.length}* lavagem(ns)\n\n` +
-    `📊 PAGAMENTOS:\n${pagamentosFmt}\n\n` +
-    `👷 COMISSÕES (por serviço):\n${comissoesFmt}`;
+  // Saídas do caixa: despesas de verdade x dinheiro pago à equipe (comissão fechada / vale),
+  // mesma regra do resumo diário — pagamento à equipe não entra no líquido (a comissão já entrou).
+  const ehPagamentoEquipe = (d: string) => /^pagamento de comiss|^comiss|^adiantamento|\[adiantamento\]/i.test(d.trim());
+  const despesas = saidas.filter(s => !ehPagamentoEquipe(s.descricao ?? ''));
+  const equipe   = saidas.filter(s => ehPagamentoEquipe(s.descricao ?? ''));
+  const totalDespesas = despesas.reduce((s, x) => s + x.valor, 0);
+  const totalEquipe   = equipe.reduce((s, x) => s + x.valor, 0);
+
+  let r = `📋 *RELATÓRIO DO DIA*\n_${dataFmt} - ${diaSemana}${ehHoje ? ` · até ${horaFormatadaBRTDp(new Date())}` : ''}_\n\n`;
+
+  if (ordens.length > 0) {
+    r += `✅ *FINALIZADAS (${ordens.length})*\n${linhas}\n`;
+    r += `TOTAL: *${reais(total)}*\n\n`;
+    r += `📊 PAGAMENTOS:\n${pagamentosFmt}\n\n`;
+    r += `👷 COMISSÕES (por serviço):\n${comissoesFmt}\n`;
+  } else {
+    r += `✅ Nenhuma ordem finalizada ainda.\n\n`;
+  }
+
+  if (abertas.length > 0) {
+    const rotulo: Record<string, string> = { PENDENTE: 'na fila', EM_ANDAMENTO: 'lavando', AGUARDANDO_PAGAMENTO: 'aguardando pagamento' };
+    const valorAbertas = abertas.reduce((s: number, o: any) => s + (o.valorTotal ?? 0), 0);
+    r += `🚗 *NO PÁTIO (${abertas.length})* — ${reais(valorAbertas)} a entrar\n`;
+    for (const o of abertas) r += `#${o.numeroOrdem} ${nomeCarro(o.veiculo)}: ${reais(o.valorTotal ?? 0)} · _${rotulo[o.status] ?? o.status}_\n`;
+    r += `\n`;
+  }
+
+  if (despesas.length > 0) {
+    r += `💸 *DESPESAS*\n`;
+    for (const s of despesas) r += `• ${s.descricao}: *${reais(s.valor)}*\n`;
+    r += `\n`;
+  }
+  if (equipe.length > 0) {
+    r += `🤝 *PAGO À EQUIPE* _(comissões fechadas/vales)_\n`;
+    for (const s of equipe) r += `• ${s.descricao}: *${reais(s.valor)}*\n`;
+    r += `\n`;
+  }
+
+  r += `━━━━━━━━━━\n`;
+  r += `Faturamento: *${reais(total)}*\n`;
+  r += `Comissões: *${reais(totalComissoes)}*\n`;
+  r += `Despesas: *${reais(totalDespesas)}*\n`;
+  r += `💵 Líquido: *${reais(total - totalComissoes - totalDespesas)}*`;
+  if (totalEquipe > 0) r += `\n_Saiu do caixa p/ equipe: ${reais(totalEquipe)}_`;
+  return r;
 }
 
 // ==========================================
@@ -3141,7 +3225,8 @@ async function handleResumoCommand(empresaId: string): Promise<string> {
     `✅ Ordens finalizadas: *${ordens.length}* | Faturamento: *R$ ${fat.toFixed(2)}*\n\n` +
     `💰 CAIXA:\n` +
     `Entradas: *R$ ${entradas.toFixed(2)}* | Saídas: *R$ ${saidas.toFixed(2)}*\n` +
-    `Saldo: *R$ ${(entradas - saidas).toFixed(2)}*`;
+    `Saldo: *R$ ${(entradas - saidas).toFixed(2)}*\n\n` +
+    `_Ordem por ordem, pátio e despesas: envie *relatório de hoje*_`;
 }
 
 /*
