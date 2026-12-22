@@ -34,8 +34,11 @@ function ganhoDaOrdem(ordem: any, lavadorId: string): number {
     const adicionais = (ordem.items || [])
       .filter((i: any) => i.tipo === 'ADICIONAL')
       .reduce((s: number, i: any) => s + (i.subtotal ?? 0), 0);
+    // Finalizada: valorTotal já é o líquido e os itens guardam o bruto (ver getDadosComissao).
+    // Aberta: desconto ainda é 0, então o fator dá 1.
     const total: number = ordem.valorTotal ?? 0;
-    const fator = total > 0 ? (total - (ordem.desconto ?? 0)) / total : 1;
+    const bruto = total + (ordem.desconto ?? 0);
+    const fator = bruto > 0 ? total / bruto : 1;
     return adicionais * fator * ((pct / numLav) / 100);
   }
   return rel ? (rel.ganho ?? 0) : (ordem.comissao ?? 0);

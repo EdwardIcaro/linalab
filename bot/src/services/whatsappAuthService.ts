@@ -17,6 +17,7 @@ export interface WhatsAppUser {
   botFeatures?: string[]; // funcionario: comandos do bot habilitados para o Role
   nome?:     string;
   telefone?: string;
+  jids?:     string[]; // admin: JIDs cadastrados (destino das notificações, ex.: @lid)
 }
 
 export const DEFAULT_LAVADOR_FEATURES = ['minhas_comissoes', 'meu_faturamento', 'meu_status'];
@@ -74,6 +75,7 @@ export async function identifyWhatsAppUser(phoneNumber: string): Promise<WhatsAp
       empresas,
       nome:     adminRecords[0].nome ?? 'Admin',
       telefone: adminRecords[0].telefone,
+      jids:     [...new Set(adminRecords.map(r => r.jid).filter((j): j is string => !!j))],
     };
   }
 

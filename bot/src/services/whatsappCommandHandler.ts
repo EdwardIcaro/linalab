@@ -855,6 +855,11 @@ export async function handleIncomingMessage(
 
       if (['resumo', 'resumo do dia', 'resumo diario', 'resumo diário'].includes(command))
         return handleResumoCommand(empresaId);
+      // Resposta ao rodapé do resumo diário ("Para ver os detalhes, envie: detalhes")
+      if (/^(mais\s+)?detalhes?$/.test(command)) {
+        if (!hasPermission(user, 'ver_financeiro')) return getPermissionDeniedMessage();
+        return handleRelatorioData(new Date(), empresaId);
+      }
       if (['caixa', 'status caixa'].includes(command))
         return handleCaixaCommand(empresaId);
       if (['ordens', 'ordens paradas', 'ordens em andamento'].includes(command))
@@ -1050,6 +1055,12 @@ export async function handleIncomingMessage(
         if (pendingMsg) {
           const resultado = await handleIncomingMessage(from, senderName, pendingMsg);
           return `✅ *${escolhida.nome}* selecionada.\n\n${resultado}`;
+        }
+
+        // Número solto logo depois do resumo diário = pediu os detalhes daquela empresa
+        // (o N do rodapé "detalhes N" segue a mesma ordem alfabética deste menu).
+        if (await recebeuResumoRecente(from, user)) {
+          return handleRelatorioData(new Date(), escolhida.id);
         }
 
         return `✅ *${escolhida.nome}*\nDigite *ajuda* para ver o que posso fazer.`;
@@ -1919,6 +1930,22 @@ function formatarMetodo(metodo: string): string {
 // RELATÓRIO DETALHADO DE UM DIA
 // ==========================================
 
+/** Esta pessoa recebeu o resumo diário nas últimas 4 h? (log wa_mensagens_log, tipo resumoDiario) */
+async function recebeuResumoRecente(from: string, user: { jids?: string[] }): Promise<boolean> {
+  const destinos = [...new Set([from, ...(user.jids ?? [])])];
+  try {
+    const n = await (prisma as any).waMensagemLog.count({
+      where: {
+        tipo: 'resumoDiario',
+        destino: { in: destinos },
+        createdAt: { gte: new Date(Date.now() - 4 * 60 * 60 * 1000) },
+        status: { not: 'ERRO' },
+      },
+    });
+    return n > 0;
+  } catch { return false; }
+}
+
 async function handleRelatorioData(date: Date, empresaId: string): Promise<string> {
   // Janela fixa 07:00–23:59 BRT da data solicitada
   const dateStr = new Date(date.getTime() - 3 * 3600000).toISOString().split('T')[0];
@@ -1976,13 +2003,13 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
     const modelo = (o.veiculo?.modelo ?? 'Item avulso').toUpperCase();
     if (o.ordemLavadores.length > 0) {
       for (const ol of o.ordemLavadores) {
-        const nome = ol.lavador.nome;
+        const nome = ol.lavador.nome.trim(); // nome com espaço no fim quebra o *negrito*
         if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: ol.lavador.comissao, total: 0, itens: [] };
         comissoesPorLavador[nome].total += ol.ganho;
         comissoesPorLavador[nome].itens.push(`${modelo}: *${ol.ganho.toFixed(2)}*`);
       }
     } else if (o.lavador) {
-      const nome = o.lavador.nome;
+      const nome = o.lavador.nome.trim();
       const comValor = (o as any).comissao ?? 0;
       if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: o.lavador.comissao, total: 0, itens: [] };
       comissoesPorLavador[nome].total += comValor;

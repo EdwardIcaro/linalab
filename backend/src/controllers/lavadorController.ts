@@ -13,14 +13,14 @@ export const createLavador = async (req: EmpresaRequest, res: Response) => {
   const { nome, comissao, tipoRemuneracao, baseComissao, salario } = req.body;
   const empresaId = req.empresaId;
 
-  if (!nome) {
+  if (!nome || !String(nome).trim()) {
     return res.status(400).json({ error: 'Nome é obrigatório.' });
   }
 
   try {
     const lavador = await prisma.lavador.create({
       data: {
-        nome,
+        nome: String(nome).trim(), // espaço no fim quebra o *negrito* das mensagens do WhatsApp
         comissao: comissao ?? 0,
         tipoRemuneracao: tipoRemuneracao ?? 'COMISSAO',
         baseComissao: baseComissao ?? 'OS',
@@ -266,7 +266,7 @@ export const updateLavador = async (req: EmpresaRequest, res: Response) => {
     const lavador = await prisma.lavador.update({
       where: { id, empresaId: req.empresaId },
       data: {
-        nome,
+        nome: typeof nome === 'string' ? nome.trim() : nome,
         comissao,
         ...(tipoRemuneracao !== undefined && { tipoRemuneracao }),
         ...(baseComissao    !== undefined && { baseComissao }),

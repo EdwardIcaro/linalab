@@ -1785,6 +1785,11 @@ export const finalizarOrdem = async (req: EmpresaRequest, res: Response) => {
       return res.status(200).json({ message: 'Ordem finalizada com sucesso', ordem: { ...ordem, status: 'FINALIZADO' }, pagamentos: [], comissao: null, pendenteConfirmacao: true });
     }
 
+    // Fiado (método PENDENTE) não é dinheiro recebido: o pagamento nasce PENDENTE, sem pagoEm,
+    // e a ordem não fica "paga" — só vira PAGO quando a pendência é quitada (quitarPendencia*).
+    // Antes nascia PAGO e entrava no faturamento/caixa do dia como se tivesse sido recebido.
+    const temFiado = pagamentos.some((pag: any) => pag.metodo === 'PENDENTE');
+
     // Executar tudo em uma transação atômica
     const resultado = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // 1. Atualizar status da ordem para FINALIZADO
@@ -1799,7 +1804,7 @@ export const finalizarOrdem = async (req: EmpresaRequest, res: Response) => {
           desconto,
           comissao: comissaoCalculada,
           comissaoPaga: false,
-          pago: true,
+          pago: !temFiado,
           // Nome de quem fechou, vindo do token — serve para o extrato do
           // financeiro mostrar "Finalizado por" no detalhe do pagamento.
           finalizadoPor: (req as any).finalizadoPorFrota || (req as any).usuarioNome || null,
@@ -1841,8 +1846,8 @@ export const finalizarOrdem = async (req: EmpresaRequest, res: Response) => {
               ordemId: id,
               metodo: pag.metodo as any, // ✅ Type assertion com validação anterior
               valor: pag.valor,
-              status: 'PAGO',
-              pagoEm: new Date(),
+              status: pag.metodo === 'PENDENTE' ? 'PENDENTE' : 'PAGO',
+              pagoEm: pag.metodo === 'PENDENTE' ? null : new Date(),
               observacoes: pag.observacoes || null
             }
           })

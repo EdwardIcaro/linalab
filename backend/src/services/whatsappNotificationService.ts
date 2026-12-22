@@ -587,6 +587,7 @@ export async function cronResumoDiario(): Promise<void> {
         prisma.ordemServico.findMany({
           where: { empresaId: empresa.id, status: 'FINALIZADO', dataFim: { gte: hoje, lte: fimHoje } },
           include: {
+            lavador: { select: { nome: true } },
             ordemLavadores: { include: { lavador: { select: { nome: true } } } },
             pagamentos: { select: { metodo: true, valor: true } },
           },
@@ -602,30 +603,46 @@ export async function cronResumoDiario(): Promise<void> {
           .reduce((sp: number, p: any) => sp + p.valor, 0);
         return s + (o.valorTotal - cortesia);
       }, 0);
-      const saidas = caixa.filter(c => c.tipo === 'SAIDA').reduce((s, c) => s + c.valor, 0);
+      // Saídas de caixa do dia, separadas: pagamento de comissão (acumulada, de vários dias) e
+      // vale/adiantamento não são despesa do dia — a comissão do dia entra abaixo, pelas ordens.
+      const saidasCaixa = caixa.filter(c => c.tipo === 'SAIDA');
+      const ehPagtoComissao = (c: any) => String(c.descricao ?? '').startsWith('Pagamento de comissão');
+      const ehVale = (c: any) => String(c.descricao ?? '').includes('[Adiantamento]');
+      const despesas = saidasCaixa.filter(c => !ehPagtoComissao(c) && !ehVale(c)).reduce((s, c) => s + c.valor, 0);
+      const pagoEquipe = saidasCaixa.filter(c => ehPagtoComissao(c) || ehVale(c)).reduce((s, c) => s + c.valor, 0);
 
-      // Top lavadores por ganho real (OrdemServicoLavador.ganho já tem divisão multi-lavador aplicada)
+      // Comissão gerada hoje por lavador (OrdemServicoLavador.ganho já tem divisão multi-lavador;
+      // ordem legada sem pivot usa ordem.comissao do lavador principal)
       const comPorLav: Record<string, { nome: string; ordens: number; com: number }> = {};
-      for (const o of finalizadas) {
-        for (const ol of o.ordemLavadores) {
-          if (!comPorLav[ol.lavadorId]) comPorLav[ol.lavadorId] = { nome: ol.lavador.nome, ordens: 0, com: 0 };
-          comPorLav[ol.lavadorId].ordens++;
-          comPorLav[ol.lavadorId].com += ol.ganho;
+      const somar = (id: string, nome: string, ganho: number) => {
+        if (!comPorLav[id]) comPorLav[id] = { nome: (nome ?? '').trim(), ordens: 0, com: 0 };
+        comPorLav[id].ordens++;
+        comPorLav[id].com += ganho;
+      };
+      for (const o of finalizadas as any[]) {
+        if (o.ordemLavadores.length > 0) {
+          for (const ol of o.ordemLavadores) somar(ol.lavadorId, ol.lavador.nome, ol.ganho ?? 0);
+        } else if (o.lavadorId && o.lavador) {
+          somar(o.lavadorId, o.lavador.nome, o.comissao ?? 0);
         }
       }
+      const comissoesDia = Object.values(comPorLav).reduce((s, l) => s + l.com, 0);
       const topLavs = Object.values(comPorLav).sort((a, b) => b.com - a.com).slice(0, 3);
 
       const dataStr = hoje.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      const reais = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
       let corpo = `🚗 *${finalizadas.length}* finalizada(s)`;
-      corpo += `\n💰 Faturamento: *R$ ${fat.toFixed(2)}*`;
-      corpo += `\n💸 Saídas: *R$ ${saidas.toFixed(2)}*`;
-      corpo += `\n💵 Líquido: *R$ ${(fat - saidas).toFixed(2)}*`;
+      corpo += `\n💰 Faturamento: *${reais(fat)}*`;
+      corpo += `\n👷 Comissões do dia: *${reais(comissoesDia)}*`;
+      corpo += `\n💸 Despesas: *${reais(despesas)}*`;
+      corpo += `\n💵 Líquido: *${reais(fat - comissoesDia - despesas)}*`;
+      if (pagoEquipe > 0) corpo += `\n_Pago à equipe hoje (comissões/vales): ${reais(pagoEquipe)}_`;
 
       if (topLavs.length > 0) {
         corpo += `\n━━━━━━━━━━━━━━━\n👷 Lavadores:\n`;
         for (const l of topLavs) {
-          corpo += `• *${l.nome}*: ${l.ordens} ord. · *R$ ${l.com.toFixed(2)}*\n`;
+          corpo += `• *${l.nome}*: ${l.ordens} ord. · *${reais(l.com)}*\n`;
         }
       }
       corpo = corpo.trim();
@@ -637,12 +654,14 @@ export async function cronResumoDiario(): Promise<void> {
         corpo,
         headerSingle: `📊 *Resumo do dia — ${dataStr}*\n━━━━━━━━━━━━━━━\n`,
         headerMulti:  (nome) => `📊 *Resumo do dia — ${nome} — ${dataStr}*\n━━━━━━━━━━━━━━━\n`,
-        footerSingle: `\n\n💡 _Detalhes completos: responda *mais detalhes*_`,
-        footerMulti:  (n) => `\n\n💡 _Detalhes completos: responda *detalhes ${n}*_`,
+        // O comando fica sozinho na última linha: no rodapé antigo a quebra de linha deixava
+        // o número isolado e o admin respondia só "1" (que virava escolha de empresa).
+        footerSingle: `\n\n💡 Para ver os detalhes, envie:\n*detalhes*`,
+        footerMulti:  (n) => `\n\n💡 Para ver os detalhes, envie:\n*detalhes ${n}*`,
       });
 
       if (permissionNotifEnabled(empresa, 'ver_financeiro', 'resumoDiario')) {
-        const msgFuncionario = `📊 *Resumo do dia — ${dataStr}*\n━━━━━━━━━━━━━━━\n${corpo}\n\n💡 _Detalhes completos: responda *mais detalhes*_`;
+        const msgFuncionario = `📊 *Resumo do dia — ${dataStr}*\n━━━━━━━━━━━━━━━\n${corpo}\n\n💡 Para ver os detalhes, envie:\n*detalhes*`;
         await notifyByPermission(empresa.id, 'ver_financeiro', msgFuncionario);
       }
       await marcarEnviado(empresa.id, 'RESUMO_DIARIO', getTodayStrBRT());

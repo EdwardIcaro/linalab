@@ -1340,9 +1340,13 @@ export const getDadosComissao = async (req: EmpresaRequest, res: Response) => {
                 const totalAdicionais = itens
                     .filter((i: any) => i.tipo === 'ADICIONAL')
                     .reduce((s: number, i: any) => s + (i.subtotal ?? 0), 0);
+                // Ordem finalizada: valorTotal JÁ é o líquido (finalizarOrdem grava valorFinal)
+                // e os itens guardam o bruto → fator = líquido / bruto = valorTotal / (valorTotal + desconto).
+                // Antes era (valorTotal - desconto) / valorTotal, que descontava duas vezes.
                 const valorTotal: number = (ordem as any).valorTotal ?? 0;
                 const desconto: number = (ordem as any).desconto ?? 0;
-                const descontoFator = valorTotal > 0 ? (valorTotal - desconto) / valorTotal : 1;
+                const bruto = valorTotal + desconto;
+                const descontoFator = bruto > 0 ? valorTotal / bruto : 1;
                 ganhoDoLavador = totalAdicionais * descontoFator * ((pctLavador / numLavadores) / 100);
             } else {
                 ganhoDoLavador = relLavador ? relLavador.ganho : (ordem as any).comissao ?? 0;

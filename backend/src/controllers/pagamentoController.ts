@@ -330,7 +330,10 @@ async function verificarStatusPagamentoOrdem(ordemId: string) {
 
   if (!ordem) return;
 
-  const totalPago = ordem.pagamentos.reduce((sum: number, pgto: Pagamento) => sum + pgto.valor, 0);
+  // Fiado antigo foi gravado como PAGO antes de 21/12/2026 — não conta como recebido
+  const totalPago = ordem.pagamentos
+    .filter((pgto: Pagamento) => (pgto.metodo as string) !== 'PENDENTE')
+    .reduce((sum: number, pgto: Pagamento) => sum + pgto.valor, 0);
   const estaTotalmentePaga = totalPago >= ordem.valorTotal;
 
   await prisma.ordemServico.update({
@@ -340,6 +343,10 @@ async function verificarStatusPagamentoOrdem(ordemId: string) {
     }
   });
 }
+
+// Como um fiado pode ser quitado: qualquer forma de recebimento, ou CORTESIA (dívida perdoada —
+// a tela de Financeiro oferece). Só não pode "quitar" com PENDENTE de novo.
+const METODOS_QUITACAO = ['DINHEIRO', 'PIX', 'CARTAO', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'NFE', 'OUTRO', 'DEBITO_FUNCIONARIO', 'CORTESIA'];
 
 /**
  * Quitar Pendência - Versão Simples (Nova - Frontend atual)
@@ -360,6 +367,9 @@ export const quitarPendenciaSimples = async (req: EmpresaRequest, res: Response)
       error: 'Dados insuficientes para quitar a pendência.',
       details: `Faltam: ${!ordemId ? 'ordemId' : ''} ${!pagamentoId ? 'pagamentoId' : ''} ${!metodo ? 'metodo' : ''}`
     });
+  }
+  if (!METODOS_QUITACAO.includes(metodo)) {
+    return res.status(400).json({ error: `Método de quitação inválido: ${metodo}` });
   }
 
   try {
@@ -399,6 +409,8 @@ export const quitarPendenciaSimples = async (req: EmpresaRequest, res: Response)
       });
     });
 
+    await verificarStatusPagamentoOrdem(ordemId);
+
     res.status(200).json({
       message: 'Pendência quitada com sucesso.',
       metodo: metodo
@@ -406,7 +418,7 @@ export const quitarPendenciaSimples = async (req: EmpresaRequest, res: Response)
   } catch (error) {
     console.error('Erro ao quitar pendência:', error);
     const errorMsg = error instanceof ErroPublico ? error.message : 'Erro ao quitar pendência.';
-    res.status(500).json({
+    res.status(error instanceof ErroPublico ? 404 : 500).json({
       error: errorMsg,
       details: errorMsg
     });
@@ -424,6 +436,9 @@ export const quitarPendencia = async (req: EmpresaRequest, res: Response) => {
 
   if (!ordemId || !pagamentos || !Array.isArray(pagamentos) || pagamentos.length === 0) {
     return res.status(400).json({ error: 'Dados insuficientes para quitar a pendência.' });
+  }
+  if (pagamentos.some(p => !METODOS_QUITACAO.includes(p.method) || !(Number(p.amount) > 0))) {
+    return res.status(400).json({ error: 'Método ou valor de quitação inválido.' });
   }
 
   try {
@@ -457,6 +472,7 @@ export const quitarPendencia = async (req: EmpresaRequest, res: Response) => {
         });
       }
     });
+    await verificarStatusPagamentoOrdem(ordemId);
     res.status(200).json({ message: 'Pendência quitada com sucesso.' });
   } catch (error) {
     console.error('Erro ao quitar pendência:', error);
