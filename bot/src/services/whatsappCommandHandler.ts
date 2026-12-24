@@ -2010,63 +2010,63 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
     return `📋 Sem movimento registrado em ${dataFmt}.`;
   }
 
-  const reais = (v: number) => `R$ ${v.toFixed(2)}`;
-  const nomeCarro = (v: { modelo: string | null; placa: string } | null) =>
-    v ? `${(v.modelo ?? 'Veículo').toUpperCase()} ${v.placa}` : 'ITEM AVULSO';
+  // Formato enxuto: números sem *negrito* (o WhatsApp pinta/sublinha), sem placa, R$ só nos totais.
+  const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const num   = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // "POLO" → "Polo"; siglas e nomes com número ficam ("HRV", "SW4", "S10")
+  const titulo = (s: string) => s.trim().split(/\s+/).map(w => (/\d/.test(w) || w.length <= 3) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+  const carro = (v: { modelo: string | null } | null) => v ? titulo(v.modelo ?? 'Veículo') : 'Item avulso';
+  const metodoCurto = (m: string) => {
+    const f = formatarMetodo(m);
+    if (/FROTA|NFE/i.test(f)) return 'Frota';
+    if (/FUNCION/i.test(f)) return 'Débito func.';
+    return titulo(f.toLowerCase());
+  };
 
-  // Linha por ordem finalizada: hora · carro · valor · forma de pagamento
+  // Uma linha por ordem: hora · carro · valor · forma
   let linhas = '';
   for (const o of ordens) {
-    const pagMethods = o.pagamentos.length > 0
-      ? o.pagamentos.map(p => formatarMetodo(p.metodo)).join('/')
-      : 'PENDENTE';
-    linhas += `${horaFormatadaBRTDp(o.dataFim!)} · ${nomeCarro(o.veiculo)}: ${reais(o.valorTotal)} · *${pagMethods}*\n`;
+    const forma = o.pagamentos.length > 0 ? [...new Set(o.pagamentos.map(p => metodoCurto(p.metodo)))].join('/') : 'Pendente';
+    linhas += `${horaFormatadaBRTDp(o.dataFim!)} ${carro(o.veiculo)} · ${num(o.valorTotal)} · ${forma}\n`;
   }
 
   const total = faturamentoSemCortesia(ordens);
 
-  // Totais por método de pagamento
+  // Totais por forma de pagamento (maior primeiro)
   const porMetodo: Record<string, number> = {};
   for (const o of ordens) {
     if (o.pagamentos.length === 0) {
-      porMetodo['PENDENTE'] = (porMetodo['PENDENTE'] ?? 0) + o.valorTotal;
+      porMetodo['Pendente'] = (porMetodo['Pendente'] ?? 0) + o.valorTotal;
     } else {
       for (const p of o.pagamentos) {
-        const m = formatarMetodo(p.metodo);
+        const m = metodoCurto(p.metodo);
         porMetodo[m] = (porMetodo[m] ?? 0) + p.valor;
       }
     }
   }
   const pagamentosFmt = Object.entries(porMetodo)
-    .map(([m, v]) => `${m}: *${reais(v)}*`)
+    .sort((a, b) => b[1] - a[1])
+    .map(([m, v]) => `${m}: ${num(v)}`)
     .join('\n');
 
   // Comissões por lavador — usa OrdemServicoLavador.ganho (já divide multi-lavador)
-  const comissoesPorLavador: Record<string, { total: number; itens: string[] }> = {};
+  const comissoesPorLavador: Record<string, { total: number; carros: number }> = {};
   for (const o of ordens) {
-    const modelo = (o.veiculo?.modelo ?? 'Item avulso').toUpperCase();
-    if (o.ordemLavadores.length > 0) {
-      for (const ol of o.ordemLavadores) {
-        const nome = ol.lavador.nome.trim(); // nome com espaço no fim quebra o *negrito*
-        if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { total: 0, itens: [] };
-        comissoesPorLavador[nome].total += ol.ganho;
-        comissoesPorLavador[nome].itens.push(`${modelo}: *${ol.ganho.toFixed(2)}*`);
-      }
-    } else if (o.lavador) {
-      const nome = o.lavador.nome.trim();
-      const comValor = (o as any).comissao ?? 0;
-      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { total: 0, itens: [] };
-      comissoesPorLavador[nome].total += comValor;
-      comissoesPorLavador[nome].itens.push(`${modelo}: *${comValor.toFixed(2)}*`);
+    const partes = o.ordemLavadores.length > 0
+      ? o.ordemLavadores.map(ol => ({ nome: ol.lavador.nome, valor: ol.ganho }))
+      : o.lavador ? [{ nome: o.lavador.nome, valor: (o as any).comissao ?? 0 }] : [];
+    for (const p of partes) {
+      const nome = titulo(p.nome);
+      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { total: 0, carros: 0 };
+      comissoesPorLavador[nome].total += p.valor;
+      comissoesPorLavador[nome].carros += 1;
     }
   }
   const totalComissoes = Object.values(comissoesPorLavador).reduce((s, d) => s + d.total, 0);
-
-  let comissoesFmt = '';
-  for (const [nome, dados] of Object.entries(comissoesPorLavador)) {
-    comissoesFmt += `\n*${nome.toUpperCase()}*: *${reais(dados.total)}*\n`;
-    comissoesFmt += `(${dados.itens.join(' + ')})\n`;
-  }
+  const comissoesFmt = Object.entries(comissoesPorLavador)
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(([nome, d]) => `${nome}: ${num(d.total)} _(${d.carros} ${d.carros === 1 ? 'carro' : 'carros'})_`)
+    .join('\n');
 
   // Saídas do caixa: despesas de verdade x dinheiro pago à equipe (comissão fechada / vale),
   // mesma regra do resumo diário — pagamento à equipe não entra no líquido (a comissão já entrou).
@@ -2075,14 +2075,20 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
   const equipe   = saidas.filter(s => ehPagamentoEquipe(s.descricao ?? ''));
   const totalDespesas = despesas.reduce((s, x) => s + x.valor, 0);
   const totalEquipe   = equipe.reduce((s, x) => s + x.valor, 0);
+  // "[Adiantamento] Pedro  — Vale avaria" → "Pedro — Vale avaria"; "Pagamento de comissão para Felipe" → "Comissão Felipe"
+  const limpaDescricao = (d: string) => (d ?? '')
+    .replace(/^\s*\[(adiantamento|despesa)\]\s*/i, '')
+    .replace(/^pagamento de comiss[aã]o para\s*/i, 'Comissão ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  let r = `📋 *RELATÓRIO DO DIA*\n_${dataFmt} - ${diaSemana}${ehHoje ? ` · até ${horaFormatadaBRTDp(new Date())}` : ''}_\n\n`;
+  const dataCurta = dataFmt.slice(0, 5);
+  let r = `📋 *Relatório do dia*\n_${dataCurta} · ${diaSemana.toLowerCase()}${ehHoje ? ` · até ${horaFormatadaBRTDp(new Date())}` : ''}_\n\n`;
 
   if (ordens.length > 0) {
-    r += `✅ *FINALIZADAS (${ordens.length})*\n${linhas}\n`;
-    r += `TOTAL: *${reais(total)}*\n\n`;
-    r += `📊 PAGAMENTOS:\n${pagamentosFmt}\n\n`;
-    r += `👷 COMISSÕES (por serviço):\n${comissoesFmt}\n`;
+    r += `✅ *Finalizadas (${ordens.length}) — ${reais(total)}*\n${linhas}\n`;
+    r += `💳 *Pagamentos*\n${pagamentosFmt}\n\n`;
+    if (comissoesFmt) r += `👷 *Comissões — ${reais(totalComissoes)}*\n${comissoesFmt}\n\n`;
   } else {
     r += `✅ Nenhuma ordem finalizada ainda.\n\n`;
   }
@@ -2090,28 +2096,27 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
   if (abertas.length > 0) {
     const rotulo: Record<string, string> = { PENDENTE: 'na fila', EM_ANDAMENTO: 'lavando', AGUARDANDO_PAGAMENTO: 'aguardando pagamento' };
     const valorAbertas = abertas.reduce((s: number, o: any) => s + (o.valorTotal ?? 0), 0);
-    r += `🚗 *NO PÁTIO (${abertas.length})* — ${reais(valorAbertas)} a entrar\n`;
-    for (const o of abertas) r += `#${o.numeroOrdem} ${nomeCarro(o.veiculo)}: ${reais(o.valorTotal ?? 0)} · _${rotulo[o.status] ?? o.status}_\n`;
+    r += `🚗 *No pátio (${abertas.length}) — ${reais(valorAbertas)}*\n`;
+    for (const o of abertas) r += `${carro(o.veiculo)} · ${num(o.valorTotal ?? 0)} · _${rotulo[o.status] ?? o.status}_\n`;
     r += `\n`;
   }
 
   if (despesas.length > 0) {
-    r += `💸 *DESPESAS*\n`;
-    for (const s of despesas) r += `• ${s.descricao}: *${reais(s.valor)}*\n`;
+    r += `💸 *Despesas — ${reais(totalDespesas)}*\n`;
+    for (const s of despesas) r += `${limpaDescricao(s.descricao)}: ${num(s.valor)}\n`;
     r += `\n`;
   }
   if (equipe.length > 0) {
-    r += `🤝 *PAGO À EQUIPE* _(comissões fechadas/vales)_\n`;
-    for (const s of equipe) r += `• ${s.descricao}: *${reais(s.valor)}*\n`;
+    r += `🤝 *Pago à equipe — ${reais(totalEquipe)}*\n`;
+    for (const s of equipe) r += `${limpaDescricao(s.descricao)}: ${num(s.valor)}\n`;
     r += `\n`;
   }
 
   r += `━━━━━━━━━━\n`;
-  r += `Faturamento: *${reais(total)}*\n`;
-  r += `Comissões: *${reais(totalComissoes)}*\n`;
-  r += `Despesas: *${reais(totalDespesas)}*\n`;
-  r += `💵 Líquido: *${reais(total - totalComissoes - totalDespesas)}*`;
-  if (totalEquipe > 0) r += `\n_Saiu do caixa p/ equipe: ${reais(totalEquipe)}_`;
+  r += `Faturamento: ${reais(total)}\n`;
+  r += `Comissões: − ${reais(totalComissoes)}\n`;
+  r += `Despesas: − ${reais(totalDespesas)}\n`;
+  r += `💵 *Líquido: ${reais(total - totalComissoes - totalDespesas)}*`;
   return r;
 }
 
