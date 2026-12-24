@@ -3,6 +3,7 @@ import prisma from '../db';
 import { Prisma, CaixaRegistro, FechamentoCaixa, Adiantamento, Fornecedor, Lavador, OrdemServico, Veiculo, Pagamento } from '@prisma/client';
 import { notifySaidaRegistrada, notifyComissaoFechada, notifyFechamentoCaixa } from '../services/whatsappNotificationService';
 import { getWorkdayRangeBRT } from '../utils/dateUtils';
+import { ErroPublico } from '../utils/erroPublico';
 
 interface EmpresaRequest extends Request {
     empresaId?: string;
@@ -923,18 +924,28 @@ export const fecharComissao = async (req: EmpresaRequest, res: Response) => {
         return res.status(400).json({ error: 'Selecione pelo menos uma comissão ou adiantamento para fechar.' });
     }
 
+    if (typeof valorPago !== 'number' || !isFinite(valorPago)) {
+        return res.status(400).json({ error: 'Valor a pagar inválido.' });
+    }
+
     if (valorPago > 0 && !formaPagamento) {
         return res.status(400).json({ error: 'A forma de pagamento é obrigatória quando há valor a pagar.' });
     }
 
     try {
-        // Validar que o lavador existe
-        const lavador = await prisma.lavador.findUnique({ where: { id: lavadorId } });
+        // Validar que o lavador existe E é desta empresa
+        const lavador = await prisma.lavador.findFirst({ where: { id: lavadorId, empresaId } });
         if (!lavador) {
             return res.status(404).json({ error: 'Funcionário não encontrado.' });
         }
 
-        // ✅ Aumentar timeout para 30 segundos - transação tem múltiplas queries
+        const ordemIdsUnicos = Array.from(new Set(comissaoIds.filter(id => typeof id === 'string' && id !== 'salary'))) as string[];
+        const adiantIdsUnicos = Array.from(new Set(adiantamentoIds)) as string[];
+
+        // Idempotência: cada item só é marcado se ainda estiver EM ABERTO (comissaoPaga=false /
+        // adiantamento não quitado). Um clique duplo ou duas abas fazem a 2ª transação esperar o
+        // lock das mesmas linhas e encontrar 0 itens em aberto → 409, sem segunda SAIDA no caixa.
+        // Se só PARTE dos itens ainda estiver aberta, o valorPago (calculado na tela) está errado → 409.
         const resultado = await prisma.$transaction(
             async (tx: Prisma.TransactionClient) => {
             const fechamento = await tx.fechamentoComissao.create({
@@ -945,54 +956,64 @@ export const fecharComissao = async (req: EmpresaRequest, res: Response) => {
                 }
             });
 
-            if (comissaoIds.length > 0) {
-                await tx.ordemServicoLavador.updateMany({
-                    where: {
-                        ordemId: { in: comissaoIds },
-                        lavadorId,
-                        comissaoPaga: false,
-                    },
-                    data: {
-                        comissaoPaga: true,
-                        fechamentoComissaoId: fechamento.id,
-                    },
+            let itensComissao = 0;
+            if (ordemIdsUnicos.length > 0) {
+                // Ordens do lavador que ainda tinham a parte dele em aberto (multi-lavador)
+                const abertasOsl = await tx.ordemServicoLavador.findMany({
+                    where: { ordemId: { in: ordemIdsUnicos }, lavadorId, comissaoPaga: false, ordem: { empresaId } },
+                    select: { ordemId: true },
                 });
+                const oslMarcadas = await tx.ordemServicoLavador.updateMany({
+                    where: { ordemId: { in: ordemIdsUnicos }, lavadorId, comissaoPaga: false, ordem: { empresaId } },
+                    data: { comissaoPaga: true, fechamentoComissaoId: fechamento.id },
+                });
+                const ordensComOsl = new Set(abertasOsl.map(o => o.ordemId));
 
-                const uniqueOrdemIds = Array.from(new Set(comissaoIds)) as string[];
-                for (const ordemId of uniqueOrdemIds) {
-                    const pendingLavadores = await tx.ordemServicoLavador.count({
-                        where: {
-                            ordemId,
-                            comissaoPaga: false,
-                        },
-                    });
+                // Ordens legadas (sem ordemLavadores): a comissão vive na própria ordem
+                const legadas = await tx.ordemServico.updateMany({
+                    where: {
+                        id: { in: ordemIdsUnicos.filter(id => !ordensComOsl.has(id)) },
+                        empresaId, lavadorId, comissaoPaga: false,
+                        ordemLavadores: { none: {} },
+                    },
+                    data: { comissaoPaga: true, fechamentoComissaoId: fechamento.id },
+                });
+                itensComissao = oslMarcadas.count + legadas.count;
+
+                // Ordem multi-lavador fica paga quando todos receberam
+                for (const ordemId of ordensComOsl) {
+                    const pendingLavadores = await tx.ordemServicoLavador.count({ where: { ordemId, comissaoPaga: false } });
                     if (pendingLavadores === 0) {
-                        // updateMany (e não update) para ser tolerante a ids que não
-                        // são ordens reais (ex: card sintético "salary"): atualiza 0
-                        // linhas em vez de lançar "Record to update not found" → 500.
                         await tx.ordemServico.updateMany({
                             where: { id: ordemId, empresaId },
-                            data: {
-                                comissaoPaga: true,
-                                fechamentoComissaoId: fechamento.id,
-                            },
+                            data: { comissaoPaga: true, fechamentoComissaoId: fechamento.id },
                         });
                     }
                 }
             }
 
-            if (adiantamentoIds.length > 0) {
-                await tx.adiantamento.updateMany({
+            let itensAdiant = 0;
+            if (adiantIdsUnicos.length > 0) {
+                const r = await tx.adiantamento.updateMany({
                     where: {
-                        id: { in: adiantamentoIds },
+                        id: { in: adiantIdsUnicos },
                         empresaId,
                         lavadorId,
+                        status: { not: 'QUITADO' },
                     },
                     data: {
                         status: "QUITADO",
                         fechamentoComissaoId: fechamento.id
                     },
                 });
+                itensAdiant = r.count;
+            }
+
+            if (itensComissao + itensAdiant === 0) {
+                throw new ErroPublico('Essas comissões já foram fechadas. Recarregue a tela para ver o saldo atual.');
+            }
+            if (itensComissao < ordemIdsUnicos.length || itensAdiant < adiantIdsUnicos.length) {
+                throw new ErroPublico('Parte desses itens já foi fechada em outro pagamento. Recarregue a tela e confira o valor antes de fechar de novo.');
             }
 
             if (valorPago > 0) {
@@ -1031,6 +1052,9 @@ export const fecharComissao = async (req: EmpresaRequest, res: Response) => {
         res.status(200).json(resultado);
 
     } catch (error) {
+        if (error instanceof ErroPublico) {
+            return res.status(409).json({ error: error.message });
+        }
         console.error('Erro ao fechar comissão:', error);
 
         res.status(500).json({
