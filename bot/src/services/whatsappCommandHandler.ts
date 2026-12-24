@@ -2101,21 +2101,18 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
     r += `\n`;
   }
 
-  if (despesas.length > 0) {
-    r += `💸 *Despesas — ${reais(totalDespesas)}*\n`;
-    for (const s of despesas) r += `${limpaDescricao(s.descricao)}: ${num(s.valor)}\n`;
-    r += `\n`;
-  }
-  if (equipe.length > 0) {
-    r += `🤝 *Pago à equipe — ${reais(totalEquipe)}*\n`;
-    for (const s of equipe) r += `${limpaDescricao(s.descricao)}: ${num(s.valor)}\n`;
+  // Todas as saídas do caixa do dia, na ordem em que aconteceram (despesas, vales e comissões pagas)
+  if (saidas.length > 0) {
+    r += `💸 *Saídas do dia — ${reais(totalDespesas + totalEquipe)}*\n`;
+    for (const s of saidas) r += `${horaFormatadaBRTDp(s.data)} ${limpaDescricao(s.descricao)} · ${num(s.valor)}\n`;
     r += `\n`;
   }
 
   r += `━━━━━━━━━━\n`;
   r += `Faturamento: ${reais(total)}\n`;
   r += `Comissões: − ${reais(totalComissoes)}\n`;
-  r += `Despesas: − ${reais(totalDespesas)}\n`;
+  // Vale e comissão paga não entram aqui: a comissão do dia já foi descontada acima
+  r += `Despesas _(sem vales/comissões)_: − ${reais(totalDespesas)}\n`;
   r += `💵 *Líquido: ${reais(total - totalComissoes - totalDespesas)}*`;
   return r;
 }
