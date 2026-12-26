@@ -108,7 +108,7 @@ function selectEmployee(lavadorId, lavadorObj = null) {
 }
 
 async function loadCommissionData() {
-    // ✅ NOVO: "Em aberto" não passa datas (backend usa últimos 30 dias por padrão)
+    // "Em aberto" não passa datas → backend retorna todas as comissões não pagas
     const dataInicio = activeFilter === 'open' ? undefined : document.getElementById('dataInicio').value;
     const dataFim = activeFilter === 'open' ? undefined : document.getElementById('dataFim').value;
 

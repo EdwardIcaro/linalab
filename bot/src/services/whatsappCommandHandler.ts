@@ -2420,43 +2420,54 @@ async function handleComissoesEmAberto(
     : `💰 COMISSÕES EM ABERTO\n\n`;
 
   for (const lav of lavadoresFiltrados) {
-    // Ordens finalizadas sem fechamento de comissão
-    const ordens = await prisma.ordemServico.findMany({
+    // Mesma regra da tela de Comissões (getDadosComissao no backend) — se mudar lá, mudar aqui:
+    // comissaoPaga no nível certo (ordemLavadores p/ multi-lavador, ordem p/ lavador único).
+    // Antes usava `lavadorId + fechamentoComissaoId null` na ordem: em ordem multi-lavador a
+    // parte DELE já paga continuava contando enquanto o colega não recebia.
+    const ordensBrutas = await prisma.ordemServico.findMany({
       where: {
         empresaId,
         status: 'FINALIZADO',
         OR: [
-          // Lavador principal sem fechamento
-          { lavadorId: lav.id, fechamentoComissaoId: null },
-          // Multi-lavador: entrada na tabela pivot sem fechamento
-          {
-            ordemLavadores: {
-              some: { lavadorId: lav.id, fechamentoComissaoId: null },
-            },
-          },
+          { ordemLavadores: { some: { lavadorId: lav.id, comissaoPaga: false } } },
+          { lavadorId: lav.id, comissaoPaga: false, ordemLavadores: { none: {} } },
         ],
       },
       include: {
         veiculo: { select: { modelo: true } },
-        ordemLavadores: { where: { lavadorId: lav.id }, select: { ganho: true } },
+        items: { select: { tipo: true, subtotal: true } },
+        ordemLavadores: { select: { lavadorId: true, ganho: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // Base ADICIONAL: recalcula só sobre itens adicionais (igual getDadosComissao)
+    const getGanho = (o: any) => {
+      const rel = (o.ordemLavadores || []).find((r: any) => r.lavadorId === lav.id);
+      if ((lav as any).baseComissao === 'ADICIONAL') {
+        const numLav = rel ? Math.max(o.ordemLavadores.length, 1) : 1;
+        const adicionais = (o.items || [])
+          .filter((i: any) => i.tipo === 'ADICIONAL')
+          .reduce((s: number, i: any) => s + (i.subtotal ?? 0), 0);
+        const total: number = o.valorTotal ?? 0;
+        const bruto = total + (o.desconto ?? 0);
+        const fator = bruto > 0 ? total / bruto : 1;
+        return adicionais * fator * (((lav.comissao ?? 0) / numLav) / 100);
+      }
+      return rel ? (rel.ganho ?? 0) : (o.comissao ?? 0);
+    };
+    const ordens = ordensBrutas.filter(o => getGanho(o) > 0);
 
     if (ordens.length === 0) {
       resultado += `✅ *${lav.nome.toUpperCase()}*: sem comissões em aberto.\n\n`;
       continue;
     }
 
-    const getGanho = (o: any) => {
-      const ol = o.ordemLavadores?.[0];
-      return ol ? ol.ganho : (o.comissao ?? 0);
-    };
     const totalCom = ordens.reduce((s, o) => s + getGanho(o), 0);
 
     // Adiantamentos pendentes desse lavador
     const adiantamentos = await prisma.adiantamento.findMany({
-      where: { lavadorId: lav.id, status: 'PENDENTE' },
+      where: { empresaId, lavadorId: lav.id, status: 'PENDENTE' },
     });
     const totalAdiant = adiantamentos.reduce((s, a) => s + a.valor, 0);
     const comLiquida = totalCom - totalAdiant;

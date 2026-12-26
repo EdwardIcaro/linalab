@@ -1239,15 +1239,10 @@ export const getDadosComissao = async (req: EmpresaRequest, res: Response) => {
         end.setDate(end.getDate() + 1);
         end.setMilliseconds(end.getMilliseconds() - 1);
         dateFilter = { gte: start, lte: end };
-    } else {
-        // ✅ NOVO: Padrão = últimos 30 dias (igual a lavador-publico)
-        const end = new Date();
-        end.setHours(23, 59, 59, 999);
-        const start = new Date();
-        start.setDate(start.getDate() - 30);
-        start.setHours(0, 0, 0, 0);
-        dateFilter = { gte: start, lte: end };
     }
+    // Sem datas ("Em aberto") = TODAS as comissões não pagas, de qualquer data.
+    // Antes limitava aos últimos 30 dias e comissão antiga sumia da tela, enquanto o
+    // lembrete de sábado e o bot contavam tudo (valores divergentes).
 
     try {
         // Apenas ordens FINALIZADAS com comissão não paga para este lavador.
