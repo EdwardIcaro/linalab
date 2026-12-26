@@ -587,16 +587,9 @@ export const getExtratoPortal = async (req: Request, res: Response) => {
     });
     if (!lavador) return res.status(404).json({ erro: 'Lavador não encontrado' });
 
-    const ordens = await prisma.ordemServico.findMany({
-      where: {
-        OR: [
-          { lavadorId },
-          { ordemLavadores: { some: { lavadorId } } },
-        ],
-        createdAt: { gte: trintaDiasAtras },
-        status: { in: ['EM_ANDAMENTO', 'FINALIZADO', 'PENDENTE', 'AGUARDANDO_PAGAMENTO'] },
-      },
-      include: {
+    // Histórico = últimos 30 dias. Comissão em aberto (finalizada e não paga) entra
+    // sempre, de qualquer data — mesma regra da tela de Comissões e do bot.
+    const includeOrdemExtrato = {
         veiculo: { select: { modelo: true, placa: true } },
         items: {
           include: {
@@ -610,10 +603,38 @@ export const getExtratoPortal = async (req: Request, res: Response) => {
             lavador: { select: { id: true, nome: true, comissao: true } },
           },
         },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
+      } as const;
+    const empresaIdExtrato = (req as any).empresaId as string;
+    const [recentes, abertas] = await Promise.all([
+      prisma.ordemServico.findMany({
+        where: {
+          empresaId: empresaIdExtrato,
+          OR: [
+            { lavadorId },
+            { ordemLavadores: { some: { lavadorId } } },
+          ],
+          createdAt: { gte: trintaDiasAtras },
+          status: { in: ['EM_ANDAMENTO', 'FINALIZADO', 'PENDENTE', 'AGUARDANDO_PAGAMENTO'] },
+        },
+        include: includeOrdemExtrato,
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      prisma.ordemServico.findMany({
+        where: {
+          empresaId: empresaIdExtrato,
+          status: 'FINALIZADO',
+          OR: [
+            { ordemLavadores: { some: { lavadorId, comissaoPaga: false } } },
+            { lavadorId, comissaoPaga: false, ordemLavadores: { none: {} } },
+          ],
+        },
+        include: includeOrdemExtrato,
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+    const idsRecentes = new Set(recentes.map(o => o.id));
+    const ordens = [...recentes, ...abertas.filter(o => !idsRecentes.has(o.id))];
 
     const fechamentos = await prisma.fechamentoComissao.findMany({
       where: { lavadorId, data: { gte: trintaDiasAtras } },
