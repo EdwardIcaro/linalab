@@ -34,8 +34,9 @@ export async function gerarRelatorioMensal(empresaId: string, ano: number, mes: 
   const { start: startAnt, end: endAnt } = getMonthRangeBRT(anoAnt, mesAnt);
 
   const [pagamentos, pagamentosAnt, saidasRegistros, saidasRegistrosAnt] = await Promise.all([
-    prisma.pagamento.findMany({ where: { empresaId, status: 'PAGO', pagoEm: { gte: start, lte: end } }, select: { valor: true } }),
-    prisma.pagamento.findMany({ where: { empresaId, status: 'PAGO', pagoEm: { gte: startAnt, lte: endAnt } }, select: { valor: true } }),
+    // Cortesia não é dinheiro recebido (igual o caixa do sistema)
+    prisma.pagamento.findMany({ where: { empresaId, status: 'PAGO', metodo: { not: 'CORTESIA' as any }, pagoEm: { gte: start, lte: end } }, select: { valor: true } }),
+    prisma.pagamento.findMany({ where: { empresaId, status: 'PAGO', metodo: { not: 'CORTESIA' as any }, pagoEm: { gte: startAnt, lte: endAnt } }, select: { valor: true } }),
     prisma.caixaRegistro.findMany({
       where: { empresaId, tipo: 'SAIDA', data: { gte: start, lte: end } },
       select: { data: true, descricao: true, categoriaGasto: true, valor: true },

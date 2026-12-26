@@ -12,6 +12,7 @@ import { hasPermission, type WhatsAppUser } from './whatsappAuthService';
 import { consultarManual } from './linaManual';
 import { getDateRangeBRT } from '../utils/dateUtils';
 import { fmtValor } from '../utils/formatoNumero';
+import { INCLUDE_COMISSAO, ganhoNaOrdem } from './comissaoRegras';
 
 export const FERRAMENTAS: ChatCompletionTool[] = [
   {
@@ -420,7 +421,8 @@ export async function executarFerramentaLavador(
   const dataFim = new Date(`${fim}T23:59:59.999-03:00`);
   if (isNaN(dataInicio.getTime()) || isNaN(dataFim.getTime())) return 'Não consegui entender o período pedido.';
 
-  const lavador = await prisma.lavador.findUnique({ where: { id: ctx.lavadorId }, select: { comissao: true } });
+  const lavador = await prisma.lavador.findUnique({ where: { id: ctx.lavadorId }, select: { id: true, comissao: true, baseComissao: true } });
+  if (!lavador) return 'Não encontrei seu cadastro.';
   const ordens = await prisma.ordemServico.findMany({
     where: {
       empresaId: ctx.empresaId,
@@ -430,19 +432,22 @@ export async function executarFerramentaLavador(
     },
     include: {
       veiculo: { select: { modelo: true, placa: true } },
-      ordemLavadores: { where: { lavadorId: ctx.lavadorId }, select: { ganho: true, comissaoPaga: true } },
+      ...INCLUDE_COMISSAO,
     },
     orderBy: { dataFim: 'desc' },
     take: 300,
   });
   if (ordens.length === 0) return `Nenhuma ordem finalizada de ${inicio} a ${fim}.`;
 
+  // Regra única (comissaoRegras): ganho gravado; ordem antiga sem pivot usa ordem.comissao e
+  // o "pago" da própria ordem (antes calculava valorTotal × % e nunca contava como a receber)
   let ganho = 0, aReceber = 0;
-  for (const o of ordens) {
-    const e = o.ordemLavadores[0];
-    const g = e ? e.ganho : o.valorTotal * ((lavador?.comissao ?? 0) / 100);
+  for (const o of ordens as any[]) {
+    const g = ganhoNaOrdem(o, lavador);
     ganho += g;
-    if (e && !e.comissaoPaga) aReceber += g;
+    const e = o.ordemLavadores.find((r: any) => r.lavadorId === lavador.id);
+    const pago = e ? e.comissaoPaga : o.comissaoPaga;
+    if (!pago) aReceber += g;
   }
   const carros = ordens.slice(0, 40).map(o => {
     const dia = o.dataFim ? new Date(o.dataFim).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) : '';

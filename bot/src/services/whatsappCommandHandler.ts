@@ -15,6 +15,7 @@ import type { ChatCompletionTool } from 'groq-sdk/resources/chat/completions';
 import { registrarEvento, formatarErro } from './ownerNotificationService';
 import { identifyWhatsAppUser, hasPermission, getDeniedAccessMessage, getPermissionDeniedMessage, DEFAULT_LAVADOR_FEATURES, type WhatsAppUser } from './whatsappAuthService';
 import { lidConhecido } from '../utils/waJid';
+import { INCLUDE_COMISSAO, ganhoNaOrdem, comissaoEmAbertoDoLavador, comissoesEmAbertoDaEmpresa, type LavadorComissao } from './comissaoRegras';
 import { getContext, setContext, clearContext, detectEmpresaNoTexto } from './adminContextStore';
 import { handleOwnerModeMessage } from './ownerModeService';
 import { ehComandoTv, podeControlarTv, handleComandoTv } from './fireTvService';
@@ -41,6 +42,11 @@ const PORTAL_URL = (process.env.PORTAL_URL ?? '').replace(/\/$/, '');
  * Soma valorTotal das ordens excluindo a parcela paga como CORTESIA (não conta
  * como faturamento — valor cedido, não recebido). Exige `pagamentos` no include.
  */
+/** Saída de caixa que é dinheiro pago à equipe (comissão fechada / vale), não despesa. */
+function ehPagamentoEquipe(d: string): boolean {
+  return /^pagamento de comiss|^comiss|^adiantamento|\[adiantamento\]/i.test(d.trim());
+}
+
 function faturamentoSemCortesia(ordens: { valorTotal: number; pagamentos?: { metodo: string; valor: number }[] }[]): number {
   return ordens.reduce((s, o) => {
     const cortesia = (o.pagamentos ?? []).filter(p => p.metodo === 'CORTESIA').reduce((sp, p) => sp + p.valor, 0);
@@ -2077,7 +2083,7 @@ async function handleRelatorioData(date: Date, empresaId: string): Promise<strin
 
   // Saídas do caixa: despesas de verdade x dinheiro pago à equipe (comissão fechada / vale),
   // mesma regra do resumo diário — pagamento à equipe não entra no líquido (a comissão já entrou).
-  const ehPagamentoEquipe = (d: string) => /^pagamento de comiss|^comiss|^adiantamento|\[adiantamento\]/i.test(d.trim());
+  // ehPagamentoEquipe: regra no topo do arquivo (mesma do relatório de período)
   const despesas = saidas.filter(s => !ehPagamentoEquipe(s.descricao ?? ''));
   const equipe   = saidas.filter(s => ehPagamentoEquipe(s.descricao ?? ''));
   const totalDespesas = despesas.reduce((s, x) => s + x.valor, 0);
@@ -2134,8 +2140,9 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
     where: { empresaId, status: 'FINALIZADO' as any, dataFim: { gte: inicio, lte: fim } },
     include: {
       veiculo:  { select: { modelo: true, tipoVeiculo: true } },
-      lavador:  { select: { nome: true, comissao: true } },
-      ordemLavadores: { include: { lavador: { select: { nome: true, comissao: true } } } },
+      lavador:  { select: { nome: true, comissao: true, baseComissao: true } },
+      ordemLavadores: { include: { lavador: { select: { nome: true, comissao: true, baseComissao: true } } } },
+      items: { select: { tipo: true, subtotal: true } },
       pagamentos: { select: { metodo: true, valor: true } },
     },
     orderBy: { dataFim: 'asc' },
@@ -2219,32 +2226,33 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
     }
   }
 
-  // Lucro líquido estimado
-  const lucro = totalFat - totalSaidas;
-  r += `\n\n💰 LUCRO ESTIMADO: *R$ ${fmtValor(lucro)}*`;
-
-  // Comissões totais por lavador — usa OrdemServicoLavador.ganho (já divide multi-lavador)
+  // Comissões do período por lavador — regra única (ganho gravado, dividido entre lavadores)
   const comissoesPorLavador: Record<string, { taxa: number; total: number }> = {};
-  for (const o of ordens) {
-    if (o.ordemLavadores.length > 0) {
-      for (const ol of o.ordemLavadores) {
-        const nome = ol.lavador.nome;
-        if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: ol.lavador.comissao, total: 0 };
-        comissoesPorLavador[nome].total += ol.ganho;
-      }
-    } else if (o.lavador) {
-      const nome = o.lavador.nome;
-      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: o.lavador.comissao, total: 0 };
-      comissoesPorLavador[nome].total += (o as any).comissao ?? 0;
+  for (const o of ordens as any[]) {
+    const participantes: LavadorComissao[] = o.ordemLavadores.length > 0
+      ? o.ordemLavadores.map((ol: any) => ({ id: ol.lavadorId, comissao: ol.lavador.comissao, baseComissao: ol.lavador.baseComissao }))
+      : (o.lavador && o.lavadorId ? [{ id: o.lavadorId, comissao: o.lavador.comissao, baseComissao: o.lavador.baseComissao }] : []);
+    for (const lav of participantes) {
+      const nome = (o.ordemLavadores.find((ol: any) => ol.lavadorId === lav.id)?.lavador ?? o.lavador).nome;
+      if (!comissoesPorLavador[nome]) comissoesPorLavador[nome] = { taxa: lav.comissao, total: 0 };
+      comissoesPorLavador[nome].total += ganhoNaOrdem(o, lav);
     }
   }
+  const totalComissoes = Object.values(comissoesPorLavador).reduce((s, d) => s + d.total, 0);
+
+  // Mesma conta do relatório do dia: faturamento − comissões do período − despesas. Pagamento
+  // de comissão e vale não entram de novo (a comissão já foi descontada). Antes subtraía todas
+  // as saídas, e o lucro do período não batia com a soma dos relatórios dos dias.
+  const totalDespesas = saidas.filter(s => !ehPagamentoEquipe(s.descricao ?? '')).reduce((s, c) => s + c.valor, 0);
+  const lucro = totalFat - totalComissoes - totalDespesas;
+  r += `\n\n💰 LÍQUIDO: *R$ ${fmtValor(lucro)}*`;
+  r += `\n_faturamento − comissões (R$ ${fmtValor(totalComissoes)}) − despesas sem vales/comissões (R$ ${fmtValor(totalDespesas)})_`;
 
   if (Object.keys(comissoesPorLavador).length > 0) {
     r += `\n\n👷 COMISSÕES DO PERÍODO:\n`;
     for (const [nome, dados] of Object.entries(comissoesPorLavador)) {
       r += `*${nome.toUpperCase()}* (${dados.taxa}%): *R$ ${fmtValor(dados.total)}*\n`;
     }
-    const totalComissoes = Object.values(comissoesPorLavador).reduce((s, d) => s + d.total, 0);
     r += `Total: *R$ ${fmtValor(totalComissoes)}*`;
   }
 
@@ -2427,50 +2435,15 @@ async function handleComissoesEmAberto(
     : `💰 COMISSÕES EM ABERTO\n\n`;
 
   for (const lav of lavadoresFiltrados) {
-    // Mesma regra da tela de Comissões (getDadosComissao no backend) — se mudar lá, mudar aqui:
-    // comissaoPaga no nível certo (ordemLavadores p/ multi-lavador, ordem p/ lavador único).
-    // Antes usava `lavadorId + fechamentoComissaoId null` na ordem: em ordem multi-lavador a
-    // parte DELE já paga continuava contando enquanto o colega não recebia.
-    const ordensBrutas = await prisma.ordemServico.findMany({
-      where: {
-        empresaId,
-        status: 'FINALIZADO',
-        OR: [
-          { ordemLavadores: { some: { lavadorId: lav.id, comissaoPaga: false } } },
-          { lavadorId: lav.id, comissaoPaga: false, ordemLavadores: { none: {} } },
-        ],
-      },
-      include: {
-        veiculo: { select: { modelo: true } },
-        items: { select: { tipo: true, subtotal: true } },
-        ordemLavadores: { select: { lavadorId: true, ganho: true } },
-      },
-      orderBy: { createdAt: 'desc' },
+    // Regra única (comissaoRegras.ts) = mesma da tela de Comissões do sistema
+    const { ordens, total: totalCom } = await comissaoEmAbertoDoLavador(empresaId, lav, {
+      veiculo: { select: { modelo: true } },
     });
-
-    // Base ADICIONAL: recalcula só sobre itens adicionais (igual getDadosComissao)
-    const getGanho = (o: any) => {
-      const rel = (o.ordemLavadores || []).find((r: any) => r.lavadorId === lav.id);
-      if ((lav as any).baseComissao === 'ADICIONAL') {
-        const numLav = rel ? Math.max(o.ordemLavadores.length, 1) : 1;
-        const adicionais = (o.items || [])
-          .filter((i: any) => i.tipo === 'ADICIONAL')
-          .reduce((s: number, i: any) => s + (i.subtotal ?? 0), 0);
-        const total: number = o.valorTotal ?? 0;
-        const bruto = total + (o.desconto ?? 0);
-        const fator = bruto > 0 ? total / bruto : 1;
-        return adicionais * fator * (((lav.comissao ?? 0) / numLav) / 100);
-      }
-      return rel ? (rel.ganho ?? 0) : (o.comissao ?? 0);
-    };
-    const ordens = ordensBrutas.filter(o => getGanho(o) > 0);
 
     if (ordens.length === 0) {
       resultado += `✅ *${lav.nome.toUpperCase()}*: sem comissões em aberto.\n\n`;
       continue;
     }
-
-    const totalCom = ordens.reduce((s, o) => s + getGanho(o), 0);
 
     // Adiantamentos pendentes desse lavador
     const adiantamentos = await prisma.adiantamento.findMany({
@@ -2479,57 +2452,40 @@ async function handleComissoesEmAberto(
     const totalAdiant = adiantamentos.reduce((s, a) => s + a.valor, 0);
     const comLiquida = totalCom - totalAdiant;
 
-    // Agrupar por mês
-    const porMes: Record<string, number> = {};
-    for (const o of ordens) {
-      const mes = o.createdAt.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-      porMes[mes] = (porMes[mes] ?? 0) + getGanho(o);
-    }
-    const porMesFmt = Object.entries(porMes)
-      .map(([m, v]) => `  *${m}*: *R$ ${fmtValor(v)}*`)
-      .join('\n');
-
-    // Comparação com mês anterior (quando consultando lavador específico)
+    // Comparação (consulta de lavador específico): comissão ganha do dia 1 até hoje x mesmo
+    // período do mês passado, pela data de finalização — mesma base do resto do bot
     let comparacaoFmt = '';
     if (nomeLavador) {
-      const hoje = new Date();
-      const inicioMesAtual  = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-      const inicioMesAnterior = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
-      const fimMesAnterior    = new Date(hoje.getFullYear(), hoje.getMonth(), 0, 23, 59, 59);
-      const lavInclude = { ordemLavadores: { where: { lavadorId: lav.id }, select: { ganho: true } } };
+      const [ano, mes, dia] = getTodayStrBRT().split('-').map(Number);
+      const atual = getMonthRangeBRT(ano, mes);
+      const ant = getMonthRangeBRT(mes === 1 ? ano - 1 : ano, mes === 1 ? 12 : mes - 1);
+      const fimAntMesmoDia = new Date(Math.min(ant.end.getTime(), ant.start.getTime() + dia * 86400000 - 1));
+      const filtroLav = { OR: [{ lavadorId: lav.id }, { ordemLavadores: { some: { lavadorId: lav.id } } }] };
       const [ordensAtual, ordensAnterior] = await Promise.all([
-        prisma.ordemServico.findMany({
-          where: { empresaId, status: 'FINALIZADO', OR: [{ lavadorId: lav.id }, { ordemLavadores: { some: { lavadorId: lav.id } } }], createdAt: { gte: inicioMesAtual } },
-          include: lavInclude,
-        }),
-        prisma.ordemServico.findMany({
-          where: { empresaId, status: 'FINALIZADO', OR: [{ lavadorId: lav.id }, { ordemLavadores: { some: { lavadorId: lav.id } } }], createdAt: { gte: inicioMesAnterior, lte: fimMesAnterior } },
-          include: lavInclude,
-        }),
+        prisma.ordemServico.findMany({ where: { empresaId, status: 'FINALIZADO', ...filtroLav, dataFim: { gte: atual.start, lte: new Date() } }, include: INCLUDE_COMISSAO }),
+        prisma.ordemServico.findMany({ where: { empresaId, status: 'FINALIZADO', ...filtroLav, dataFim: { gte: ant.start, lte: fimAntMesmoDia } }, include: INCLUDE_COMISSAO }),
       ]);
-      const getG = (o: any) => { const ol = o.ordemLavadores?.[0]; return ol ? ol.ganho : (o.comissao ?? 0); };
-      const fatAtual    = ordensAtual.reduce((s, o) => s + getG(o), 0);
-      const fatAnterior = ordensAnterior.reduce((s, o) => s + getG(o), 0);
-      if (fatAnterior > 0) {
-        const diff = fatAtual - fatAnterior;
+      const comAtual    = ordensAtual.reduce((s, o) => s + ganhoNaOrdem(o, lav), 0);
+      const comAnterior = ordensAnterior.reduce((s, o) => s + ganhoNaOrdem(o, lav), 0);
+      if (comAnterior > 0) {
+        const diff = comAtual - comAnterior;
         const emoji = diff >= 0 ? '📈' : '📉';
-        const sinal = diff >= 0 ? '+' : '';
-        comparacaoFmt = `\n${emoji} vs mês passado: ${sinal}R$ ${fmtValor(diff)}`;
+        const sinal = diff >= 0 ? '+' : '−';
+        comparacaoFmt = `\n${emoji} Ganho no mês até hoje: R$ ${fmtValor(comAtual)} (${sinal}R$ ${fmtValor(Math.abs(diff))} vs mesmo período do mês passado)`;
       }
     }
 
-    // Listar ordens individualmente
+    // Listar ordens individualmente (data de finalização, em BRT)
     const ordensDetalhe = ordens.slice(0, 10).map(o => {
       const modelo = (o.veiculo?.modelo ?? 'Veículo').toUpperCase();
-      const data = o.createdAt.toLocaleDateString('pt-BR');
-      const com = getGanho(o);
-      return `  • ${data} · ${modelo}: *R$ ${fmtValor(com)}*`;
+      const data = (o.dataFim ?? o.createdAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      return `  • ${data} · ${modelo}: *R$ ${fmtValor(o.ganhoLavador)}*`;
     }).join('\n');
     const maisLabel = ordens.length > 10 ? `\n  _...e mais ${ordens.length - 10} ordens_` : '';
 
     resultado += `👤 *${lav.nome.toUpperCase()}* (${lav.comissao}%)\n` +
-      `Comissão bruta: *R$ ${fmtValor(totalCom)}*\n` +
-      `Adiantamentos: *R$ ${fmtValor(totalAdiant)}*\n` +
+      `Comissão em aberto: *R$ ${fmtValor(totalCom)}*\n` +
+      `Vales a descontar: *R$ ${fmtValor(totalAdiant)}*\n` +
       `A receber: *R$ ${fmtValor(comLiquida)}*` +
       comparacaoFmt +
       `\n\nOrdens (${ordens.length}):\n${ordensDetalhe}${maisLabel}\n\n`;
@@ -2710,16 +2666,12 @@ async function handleFechamentoDetalhes(empresaId: string, fechamentoId: string)
 // ==========================================
 
 async function handlePatioCommand(empresaId: string): Promise<string> {
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
-  const amanha = new Date(hoje);
-  amanha.setDate(amanha.getDate() + 1);
-
+  // Todo carro em lavagem agora, de qualquer data (antes só os criados hoje: carro que
+  // entrou ontem e ainda estava lavando sumia do pátio)
   const ordensAtivas = await prisma.ordemServico.findMany({
     where: {
       empresaId,
       status: 'EM_ANDAMENTO',
-      createdAt: { gte: hoje, lt: amanha },
     },
     include: {
       veiculo: { select: { modelo: true, placa: true } },
@@ -2772,13 +2724,10 @@ async function handleSaudacaoLavador(from: string, lavadorId: string, empresaId:
       OR: [{ lavadorId }, { ordemLavadores: { some: { lavadorId } } }],
       dataFim: { gte: diaStart, lte: diaEnd },
     },
-    include: { ordemLavadores: { where: { lavadorId }, select: { ganho: true } } },
+    include: INCLUDE_COMISSAO,
   });
 
-  const comDia = ordens.reduce((s, o) => {
-    const entrada = o.ordemLavadores[0];
-    return s + (entrada ? entrada.ganho : o.valorTotal * (lavador.comissao / 100));
-  }, 0);
+  const comDia = ordens.reduce((s, o) => s + ganhoNaOrdem(o, lavador), 0);
 
   const hora = new Date().getHours();
   const [saudacao, emoji] = hora < 12 ? ['Bom dia', '☀️'] : hora < 18 ? ['Boa tarde', '🌤️'] : ['Boa noite', '🌙'];
@@ -2837,36 +2786,27 @@ function buildMenuLavador(botFeatures: string[]): { text: string; actions: strin
 
 async function handleStatusLavador(lavadorId: string, empresaId: string): Promise<string> {
   const { start: diaStart, end: diaEnd } = getTodayFixedRangeBRT();
-  const hoje = new Date();
-  const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-  const fimMes    = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0, 23, 59, 59);
+  const [anoBrt, mesBrt] = getTodayStrBRT().split('-').map(Number);
+  const { start: inicioMes, end: fimMes } = getMonthRangeBRT(anoBrt, mesBrt);
 
   const lavador = await prisma.lavador.findUnique({ where: { id: lavadorId } });
   if (!lavador) return '❌ Erro ao buscar seus dados.';
 
   const filtroLavador = { OR: [{ lavadorId }, { ordemLavadores: { some: { lavadorId } } }] };
+  const incStatus = { ...INCLUDE_COMISSAO, pagamentos: { select: { metodo: true, valor: true } } };
 
   const [ordensDia, ordensMes] = await Promise.all([
     prisma.ordemServico.findMany({
       where: { empresaId, status: 'FINALIZADO', ...filtroLavador, dataFim: { gte: diaStart, lte: diaEnd } },
-      include: {
-        ordemLavadores: { where: { lavadorId }, select: { ganho: true } },
-        pagamentos: { select: { metodo: true, valor: true } },
-      },
+      include: incStatus,
     }),
     prisma.ordemServico.findMany({
       where: { empresaId, status: 'FINALIZADO', ...filtroLavador, dataFim: { gte: inicioMes, lte: fimMes } },
-      include: {
-        ordemLavadores: { where: { lavadorId }, select: { ganho: true } },
-        pagamentos: { select: { metodo: true, valor: true } },
-      },
+      include: incStatus,
     }),
   ]);
 
-  const calcCom = (ordens: typeof ordensDia) => ordens.reduce((s, o) => {
-    const entrada = o.ordemLavadores[0];
-    return s + (entrada ? entrada.ganho : o.valorTotal * (lavador.comissao / 100));
-  }, 0);
+  const calcCom = (ordens: typeof ordensDia) => ordens.reduce((s, o) => s + ganhoNaOrdem(o, lavador), 0);
 
   const fatDia  = faturamentoSemCortesia(ordensDia);
   const comDia  = calcCom(ordensDia);
@@ -2913,34 +2853,20 @@ async function handleComissoesLavador(lavadorId: string, empresaId: string): Pro
   const lavador = await prisma.lavador.findUnique({ where: { id: lavadorId } });
   if (!lavador) return '❌ Erro ao buscar dados.';
 
-  const ordens = await prisma.ordemServico.findMany({
-    where: {
-      empresaId,
-      status: 'FINALIZADO',
-      OR: [
-        { lavadorId, fechamentoComissaoId: null },
-        { ordemLavadores: { some: { lavadorId, fechamentoComissaoId: null } } },
-      ],
-    },
-    include: { ordemLavadores: { where: { lavadorId }, select: { ganho: true } } },
-  });
+  // Regra única (comissaoRegras.ts) = mesma da tela de Comissões do sistema. Antes usava
+  // fechamentoComissaoId da ordem e contava a parte dele já paga em ordem dividida com colega.
+  const { ordens, total: totalCom } = await comissaoEmAbertoDoLavador(empresaId, lavador);
 
   if (ordens.length === 0) {
     return `✅ Tudo certo, *${lavador.nome.split(' ')[0]}*!\nVocê não tem comissões em aberto.`;
   }
-
-  const totalCom = ordens.reduce((s, o) => {
-    const entrada = o.ordemLavadores[0];
-    return s + (entrada ? entrada.ganho : o.valorTotal * (lavador.comissao / 100));
-  }, 0);
 
   // Agrupar por mês usando dataFim
   const porMes: Record<string, number> = {};
   for (const o of ordens) {
     const ref = o.dataFim ?? o.createdAt;
     const mes = ref.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'America/Sao_Paulo' });
-    const ganho = o.ordemLavadores[0]?.ganho ?? o.valorTotal * (lavador.comissao / 100);
-    porMes[mes] = (porMes[mes] ?? 0) + ganho;
+    porMes[mes] = (porMes[mes] ?? 0) + o.ganhoLavador;
   }
 
   const porMesFmt = Object.entries(porMes)
@@ -2961,10 +2887,13 @@ async function handleComissoesLavador(lavadorId: string, empresaId: string): Pro
 // CONTEXTO COMPLETO PARA IA
 // ==========================================
 
-/** Entradas do caixa = pagamentos recebidos no período. CaixaRegistro só tem SAIDA de verdade. */
+/**
+ * Entradas do caixa = pagamentos recebidos no período. CaixaRegistro só tem SAIDA de verdade.
+ * Cortesia fica de fora (valor cedido, não recebido) — igual getResumoDia no sistema.
+ */
 async function entradasPagas(empresaId: string, inicio: Date, fim: Date): Promise<number> {
   const r = await prisma.pagamento.aggregate({
-    where: { empresaId, status: 'PAGO', pagoEm: { gte: inicio, lte: fim } },
+    where: { empresaId, status: 'PAGO', metodo: { not: 'CORTESIA' as any }, pagoEm: { gte: inicio, lte: fim } },
     _sum: { valor: true },
   });
   return r._sum.valor ?? 0;
@@ -3052,9 +2981,9 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     // 2. Lavadores ativos
     prisma.lavador.findMany({ where: { empresaId, ativo: true } }),
 
-    // 3a. Pátio: ordens criadas hoje, todos os status (para contagem de status)
+    // 3a. Pátio: TODAS as ordens ativas agora (de qualquer data)
     prisma.ordemServico.findMany({
-      where: { empresaId, status: { not: 'CANCELADO' }, createdAt: { gte: diaStart, lte: diaEnd } },
+      where: { empresaId, status: { in: ['PENDENTE', 'EM_ANDAMENTO', 'AGUARDANDO_PAGAMENTO'] as any } },
       include: {
         cliente: { select: { nome: true } },
         veiculo: { select: { placa: true, modelo: true } },
@@ -3068,6 +2997,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
       include: {
         lavador: { select: { nome: true } },
         ordemLavadores: { include: { lavador: { select: { nome: true } } } },
+        items: { select: { tipo: true, subtotal: true } },
         pagamentos: { select: { metodo: true, valor: true } },
       }
     }),
@@ -3078,6 +3008,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
       include: {
         lavador: { select: { nome: true } },
         ordemLavadores: { include: { lavador: { select: { nome: true } } } },
+        items: { select: { tipo: true, subtotal: true } },
         pagamentos: { select: { metodo: true, valor: true } },
       }
     }),
@@ -3098,6 +3029,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
       include: {
         lavador: { select: { nome: true } },
         ordemLavadores: { include: { lavador: { select: { nome: true } } } },
+        items: { select: { tipo: true, subtotal: true } },
         pagamentos: { select: { metodo: true, valor: true } },
       }
     }),
@@ -3136,11 +3068,9 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     ctx += `Data: ${agora.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })} | Mês: ${mesNomeFmt}\n\n`;
 
     // Helper: calcula ganho real de um lavador em uma lista de ordens (multi-lavador aware)
-    const calcGanhoLavador = (ords: typeof ordensDia, lavadorId: string, comissao: number) =>
-      ords.reduce((s, o) => {
-        const ol = o.ordemLavadores.find((x: any) => x.lavadorId === lavadorId);
-        return s + (ol ? ol.ganho : o.lavadorId === lavadorId ? o.valorTotal * (comissao / 100) : 0);
-      }, 0);
+    const lavPorId = new Map(lavadores.map(l => [l.id, l]));
+    const calcGanhoLavador = (ords: typeof ordensDia, lavadorId: string, _comissao?: number) =>
+      ords.reduce((s, o) => s + ganhoNaOrdem(o, lavPorId.get(lavadorId)!), 0);
     const contaOrdensLavador = (ords: typeof ordensDia, lavadorId: string) =>
       ords.filter(o => o.lavadorId === lavadorId || o.ordemLavadores.some((x: any) => x.lavadorId === lavadorId)).length;
 
@@ -3168,13 +3098,15 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     ctx += `Finalizadas: *${ordensMes.length}* | Faturamento total: *R$ ${fmtValor(fatMes)}*\n`;
     ctx += `Caixa mês: Entradas *R$ ${fmtValor(entradasMes)}* | Saídas *R$ ${fmtValor(saidasMes)}* | Saldo *R$ ${fmtValor((entradasMes - saidasMes))}*\n\n`;
 
-    ctx += `Comissões do mês por lavador:\n`;
+    const emAbertoPorLav = await comissoesEmAbertoDaEmpresa(empresaId, lavadores);
+    ctx += `Comissões por lavador (o 'a receber' é o mesmo da tela de Comissões do sistema):\n`;
     for (const lav of lavadores) {
       const qtdMes = contaOrdensLavador(ordensMes, lav.id);
       const fatLav = faturamentoSemCortesia(ordensMes.filter(o => o.lavadorId === lav.id || o.ordemLavadores.some((x: any) => x.lavadorId === lav.id)));
       const comMes = calcGanhoLavador(ordensMes, lav.id, lav.comissao);
       const adiant = adiantamentos.filter(a => a.lavadorId === lav.id).reduce((s, a) => s + a.valor, 0);
-      ctx += `• *${lav.nome}*: *${qtdMes}* ordem(ns), fat. *R$ ${fmtValor(fatLav)}*, comissão bruta *R$ ${fmtValor(comMes)}*, adiant. *R$ ${fmtValor(adiant)}*, líquido *R$ ${fmtValor((comMes - adiant))}*\n`;
+      const aberto = emAbertoPorLav.get(lav.id);
+      ctx += `• *${lav.nome}*: *${qtdMes}* ordem(ns), fat. *R$ ${fmtValor(fatLav)}*, comissão ganha no mês *R$ ${fmtValor(comMes)}* | EM ABERTO (não pago, qualquer data) *R$ ${fmtValor(aberto?.total ?? 0)}* em ${aberto?.ordens ?? 0} ordem(ns), vales *R$ ${fmtValor(adiant)}*, a receber *R$ ${fmtValor((aberto?.total ?? 0) - adiant)}*\n`;
     }
     ctx += '\n';
 
@@ -3334,7 +3266,7 @@ async function handleLavadoresCommand(empresaId: string): Promise<string> {
     prisma.lavador.findMany({ where: { empresaId, ativo: true } }),
     prisma.ordemServico.findMany({
       where: { empresaId, status: 'FINALIZADO' as any, dataFim: { gte: start, lte: end } },
-      include: { ordemLavadores: { select: { lavadorId: true } }, pagamentos: { select: { metodo: true, valor: true } } },
+      include: { ...INCLUDE_COMISSAO, pagamentos: { select: { metodo: true, valor: true } } },
     }),
   ]);
 
@@ -3347,9 +3279,9 @@ async function handleLavadoresCommand(empresaId: string): Promise<string> {
       o.lavadorId === lav.id || o.ordemLavadores.some(ol => ol.lavadorId === lav.id)
     );
     const fat = faturamentoSemCortesia(ords);
-    // Comissão incide sobre o valor total da ordem — cortesia não reduz a comissão do lavador
-    const fatBrutoComissao = ords.reduce((s, o) => s + o.valorTotal, 0);
-    const com = fatBrutoComissao * (lav.comissao / 100);
+    // Comissão real gravada na ordem (já dividida entre os lavadores). Antes era valorTotal × %:
+    // em ordem com 2 lavadores cada um aparecia com a comissão inteira.
+    const com = ords.reduce((s, o) => s + ganhoNaOrdem(o, lav), 0);
     r += `• *${lav.nome}*: ${ords.length} ordem(ns) | Fat.: *R$ ${fmtValor(fat)}* | Com.: *R$ ${fmtValor(com)}*\n`;
   }
 
@@ -3404,13 +3336,14 @@ async function handleCaixaCommand(empresaId: string): Promise<string> {
 
   // Entradas de verdade vêm de Pagamento (dinheiro efetivamente recebido) — CaixaRegistro.tipo
   // "ENTRADA" nunca é criado no sistema, só existe "SAIDA". Usar isso aqui sempre dava R$0,00.
+  // Mesma regra do caixa do sistema (getResumoDia): cortesia não entra; sangria sai do saldo
   const [pagamentos, saidasRegistros] = await Promise.all([
     prisma.pagamento.findMany({
-      where: { empresaId, status: 'PAGO', pagoEm: { gte: start, lte: end } },
+      where: { empresaId, status: 'PAGO', metodo: { not: 'CORTESIA' as any }, pagoEm: { gte: start, lte: end } },
       select: { valor: true },
     }),
     prisma.caixaRegistro.findMany({
-      where: { empresaId, tipo: 'SAIDA', data: { gte: start, lte: end } },
+      where: { empresaId, tipo: { in: ['SAIDA', 'SANGRIA'] as any }, data: { gte: start, lte: end } },
       orderBy: { data: 'desc' },
     }),
   ]);
@@ -3699,6 +3632,37 @@ function handleAjudaCommand(): string {
  * Monta contexto de lavador para o Groq responder de forma conversacional e pessoal.
  * Usado quando a pergunta é "como tá o Felipe?" e não "relatório do Felipe".
  */
+/**
+ * Números de um lavador, pela mesma regra do resto do bot e do sistema: hoje e mês contam só
+ * ordens FINALIZADAS pela data de finalização (BRT); "em aberto" é a comissão não paga de
+ * qualquer data (comissaoRegras). Antes contava ordens abertas pela data de criação e o
+ * "a receber" era comissão do mês − vales, ignorando o que já tinha sido pago.
+ */
+async function dadosDoLavador(empresaId: string, lavador: LavadorComissao) {
+  const { start: diaStart, end: diaEnd } = getTodayFixedRangeBRT();
+  const [ano, mes] = getTodayStrBRT().split('-').map(Number);
+  const { start: mesStart, end: mesEnd } = getMonthRangeBRT(ano, mes);
+  const filtroLav = { OR: [{ lavadorId: lavador.id }, { ordemLavadores: { some: { lavadorId: lavador.id } } }] };
+  const inc = { ...INCLUDE_COMISSAO, pagamentos: { select: { metodo: true, valor: true } } };
+  const [ordensDia, ordensMes, aberto, vales] = await Promise.all([
+    prisma.ordemServico.findMany({ where: { empresaId, status: 'FINALIZADO', ...filtroLav, dataFim: { gte: diaStart, lte: diaEnd } }, include: inc }),
+    prisma.ordemServico.findMany({ where: { empresaId, status: 'FINALIZADO', ...filtroLav, dataFim: { gte: mesStart, lte: mesEnd } }, include: inc }),
+    comissaoEmAbertoDoLavador(empresaId, lavador),
+    prisma.adiantamento.aggregate({ where: { empresaId, lavadorId: lavador.id, status: 'PENDENTE' }, _sum: { valor: true } }),
+  ]);
+  return {
+    ordensDia: ordensDia.length,
+    fatDia: faturamentoSemCortesia(ordensDia),
+    comDia: ordensDia.reduce((s, o) => s + ganhoNaOrdem(o, lavador), 0),
+    ordensMes: ordensMes.length,
+    fatMes: faturamentoSemCortesia(ordensMes),
+    comMes: ordensMes.reduce((s, o) => s + ganhoNaOrdem(o, lavador), 0),
+    emAberto: aberto.total,
+    ordensEmAberto: aberto.ordens.length,
+    vales: vales._sum.valor ?? 0,
+  };
+}
+
 async function buildContextLavadorConversacional(message: string, empresaId: string): Promise<string | null> {
   try {
     const lavadores = await prisma.lavador.findMany({ where: { empresaId, ativo: true } });
@@ -3709,36 +3673,16 @@ async function buildContextLavadorConversacional(message: string, empresaId: str
     );
     if (!lavador) return null;
 
-    const hoje       = new Date(); hoje.setHours(0, 0, 0, 0);
-    const amanha     = new Date(hoje); amanha.setDate(amanha.getDate() + 1);
-    const inicioMes  = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-    const fimMes     = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0, 23, 59, 59);
-
-    const lavOlInclude = {
-      ordemLavadores: { where: { lavadorId: lavador.id }, select: { ganho: true } },
-      pagamentos: { select: { metodo: true, valor: true } },
-    };
-    const lavOlWhere = (extra: object) => ({ empresaId, status: { not: 'CANCELADO' as const }, OR: [{ lavadorId: lavador.id }, { ordemLavadores: { some: { lavadorId: lavador.id } } }], ...extra });
-    const [ordensDia, ordensMes, adiantamentos] = await Promise.all([
-      prisma.ordemServico.findMany({ where: lavOlWhere({ createdAt: { gte: hoje, lt: amanha } }), include: lavOlInclude }),
-      prisma.ordemServico.findMany({ where: lavOlWhere({ createdAt: { gte: inicioMes, lte: fimMes } }), include: lavOlInclude }),
-      prisma.adiantamento.findMany({ where: { lavadorId: lavador.id, status: 'PENDENTE' } }),
-    ]);
-
-    const getG = (o: any) => { const ol = o.ordemLavadores?.[0]; return ol ? ol.ganho : (o.comissao ?? 0); };
-    const fatDia      = faturamentoSemCortesia(ordensDia);
-    const comDia      = ordensDia.reduce((s, o) => s + getG(o), 0);
-    const fatMes      = faturamentoSemCortesia(ordensMes);
-    const comBrutaMes = ordensMes.reduce((s, o) => s + getG(o), 0);
-    const totalAdiant = adiantamentos.reduce((s, a) => s + a.valor, 0);
-    const comLiqMes   = comBrutaMes - totalAdiant;
+    const d = await dadosDoLavador(empresaId, lavador);
 
     return `DADOS DO LAVADOR — responda de forma conversacional, pessoal e descontraída. ` +
       `Dê uma avaliação humana do desempenho: se tá fraco, diga com leveza; se tá bem, parabenize. ` +
-      `Use os números, mas não liste friamente — comente sobre eles como quem conhece a pessoa.\n\n` +
+      `Use os números, mas não liste friamente — comente sobre eles como quem conhece a pessoa. ` +
+      `Use SÓ estes números, sem recalcular nem somar outros.\n\n` +
       `Lavador: ${lavador.nome} | Comissão: ${lavador.comissao}%\n` +
-      `HOJE: ${ordensDia.length} ordem(ns) | faturamento R$ ${fmtValor(fatDia)} | comissão R$ ${fmtValor(comDia)}\n` +
-      `MÊS: ${ordensMes.length} ordem(ns) | faturamento R$ ${fmtValor(fatMes)} | comissão bruta R$ ${fmtValor(comBrutaMes)} | líquida R$ ${fmtValor(comLiqMes)}`;
+      `HOJE (ordens finalizadas): ${d.ordensDia} ordem(ns) | faturamento R$ ${fmtValor(d.fatDia)} | comissão R$ ${fmtValor(d.comDia)}\n` +
+      `MÊS (ordens finalizadas): ${d.ordensMes} ordem(ns) | faturamento R$ ${fmtValor(d.fatMes)} | comissão ganha R$ ${fmtValor(d.comMes)}\n` +
+      `COMISSÃO EM ABERTO (todas as finalizadas ainda não pagas, de qualquer data): R$ ${fmtValor(d.emAberto)} em ${d.ordensEmAberto} ordem(ns) | vales a descontar R$ ${fmtValor(d.vales)} | a receber R$ ${fmtValor(d.emAberto - d.vales)}`;
   } catch {
     return null;
   }
@@ -3764,43 +3708,19 @@ async function handleLavadorEspecifico(
 
     if (!lavador) return null;
 
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-    const amanha = new Date(hoje);
-    amanha.setDate(amanha.getDate() + 1);
-    const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-    const fimMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0, 23, 59, 59);
-
-    const lavOlInclude = {
-      ordemLavadores: { where: { lavadorId: lavador.id }, select: { ganho: true } },
-      pagamentos: { select: { metodo: true, valor: true } },
-    };
-    const lavOlWhere = (extra: object) => ({ empresaId, status: { not: 'CANCELADO' as const }, OR: [{ lavadorId: lavador.id }, { ordemLavadores: { some: { lavadorId: lavador.id } } }], ...extra });
-    const [ordensDia, ordensMes, adiantamentos] = await Promise.all([
-      prisma.ordemServico.findMany({ where: lavOlWhere({ createdAt: { gte: hoje, lt: amanha } }), include: lavOlInclude }),
-      prisma.ordemServico.findMany({ where: lavOlWhere({ createdAt: { gte: inicioMes, lte: fimMes } }), include: lavOlInclude }),
-      prisma.adiantamento.findMany({
-        where: { lavadorId: lavador.id, status: 'PENDENTE' }
-      }),
-    ]);
-
-    const getG = (o: any) => { const ol = o.ordemLavadores?.[0]; return ol ? ol.ganho : (o.comissao ?? 0); };
-    const fatDia = faturamentoSemCortesia(ordensDia);
-    const comDia = ordensDia.reduce((s, o) => s + getG(o), 0);
-    const fatMes = faturamentoSemCortesia(ordensMes);
-    const comBrutaMes = ordensMes.reduce((s, o) => s + getG(o), 0);
-    const totalAdiant = adiantamentos.reduce((s, a) => s + a.valor, 0);
-    const comLiquidaMes = comBrutaMes - totalAdiant;
+    const d = await dadosDoLavador(empresaId, lavador);
 
     return `👤 *${lavador.nome.toUpperCase()}*\n\n` +
-      `📅 HOJE:\n` +
-      `  Ordens: *${ordensDia.length}* | Faturamento: *R$ ${fmtValor(fatDia)}*\n` +
-      `  Comissão: *R$ ${fmtValor(comDia)}*\n\n` +
-      `📆 MÊS ATUAL:\n` +
-      `  Ordens: *${ordensMes.length}* | Faturamento: *R$ ${fmtValor(fatMes)}*\n` +
-      `  Comissão bruta (${lavador.comissao}%): *R$ ${fmtValor(comBrutaMes)}*\n` +
-      `  Adiantamentos em aberto: *R$ ${fmtValor(totalAdiant)}*\n` +
-      `  Comissão líquida a receber: *R$ ${fmtValor(comLiquidaMes)}*`;
+      `📅 HOJE (finalizadas):\n` +
+      `  Ordens: *${d.ordensDia}* | Faturamento: *R$ ${fmtValor(d.fatDia)}*\n` +
+      `  Comissão: *R$ ${fmtValor(d.comDia)}*\n\n` +
+      `📆 MÊS ATUAL (finalizadas):\n` +
+      `  Ordens: *${d.ordensMes}* | Faturamento: *R$ ${fmtValor(d.fatMes)}*\n` +
+      `  Comissão ganha (${lavador.comissao}%): *R$ ${fmtValor(d.comMes)}*\n\n` +
+      `💰 EM ABERTO (todas as datas):\n` +
+      `  Comissão não paga: *R$ ${fmtValor(d.emAberto)}* (${d.ordensEmAberto} ordens)\n` +
+      `  Vales a descontar: *R$ ${fmtValor(d.vales)}*\n` +
+      `  A receber: *R$ ${fmtValor(d.emAberto - d.vales)}*`;
   } catch (error) {
     console.error('[WhatsApp] Erro ao buscar lavador:', error);
     return null;
