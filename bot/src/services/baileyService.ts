@@ -9,7 +9,7 @@ import pino from 'pino';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import { AUTH_BASE } from '../utils/authBase';
-import { jidParaEnvio, telefoneDoLid } from '../utils/waJid';
+import { jidParaEnvio, telefoneDoLid, lembrarLid } from '../utils/waJid';
 import prisma from '../db';
 import { registrarEnvio, ouvirRecibos, type MetaEnvio } from './mensagemLog';
 import { handleIncomingMessage, handleIncomingImage, handleIncomingAudio, handleDpPontoKeyword, handleDpLocation, handleDpEspelho } from './whatsappCommandHandler';
@@ -406,6 +406,10 @@ export async function initBaileys(): Promise<void> {
           const tel = await telefoneDoLid(sock, message.key);
           if (tel) lidToPhone.set(rawFrom.split('@')[0], tel);
         }
+        if (rawFrom.endsWith('@lid')) {
+          const telConhecido = lidToPhone.get(rawFrom.split('@')[0]);
+          if (telConhecido) lembrarLid(telConhecido, rawFrom);
+        }
         const text    =
           message.message?.conversation ||
           message.message?.extendedTextMessage?.text || '';
@@ -502,6 +506,7 @@ export async function initBaileys(): Promise<void> {
           }
           if (resolved) {
             from = `${resolved}@s.whatsapp.net`;
+            lembrarLid(resolved, rawFrom);
             // Atualizar registro com lid não resolvido
             prisma.whatsappAdminPhone.updateMany({
               where: { jid: rawFrom, telefone: `lid_${lidNum}` },

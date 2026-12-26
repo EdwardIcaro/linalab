@@ -11,6 +11,7 @@ import prisma from '../db';
 import { hasPermission, type WhatsAppUser } from './whatsappAuthService';
 import { consultarManual } from './linaManual';
 import { getDateRangeBRT } from '../utils/dateUtils';
+import { fmtValor } from '../utils/formatoNumero';
 
 export const FERRAMENTAS: ChatCompletionTool[] = [
   {
@@ -151,7 +152,7 @@ async function buscarClienteImpl(termo: string, empresaId: string): Promise<stri
     const veiculos = c.veiculos.map(v => `${v.modelo ?? 'veículo'} (${v.placa})`).join(', ') || 'nenhum veículo cadastrado';
     return `Cliente: ${c.nome} · Telefone: ${c.telefone ?? 'não informado'}\n` +
       `Veículos: ${veiculos}\n` +
-      `Total de ordens finalizadas: ${c.ordens.length} · Total gasto: R$ ${totalGasto.toFixed(2)}\n` +
+      `Total de ordens finalizadas: ${c.ordens.length} · Total gasto: R$ ${fmtValor(totalGasto)}\n` +
       `Última visita: ${ultimaVisita}`;
   }).join('\n---\n');
 }
@@ -219,7 +220,7 @@ async function buscarOrdensImpl(args: any, empresaId: string, comValores: boolea
   });
 
   const filtro = [
-    cliente && `cliente "${cliente}"`, lavador && `lavador "${lavador}"`, valor != null && `R$ ${valor.toFixed(2)}`,
+    cliente && `cliente "${cliente}"`, lavador && `lavador "${lavador}"`, valor != null && `R$ ${fmtValor(valor)}`,
     placa && `placa ${placa}`, tipoVeiculo,
   ].filter(Boolean).join(', ');
   const quando = periodo ? ` de ${inicio}${fim !== inicio ? ` a ${fim}` : ''}` : '';
@@ -233,11 +234,11 @@ async function buscarOrdensImpl(args: any, empresaId: string, comValores: boolea
     const lavadores = (nomes.length ? nomes : o.lavador ? [o.lavador.nome] : []).join(' e ') || 'sem lavador';
     const status = situacao !== 'finalizadas' ? ` · ${STATUS_LEGIVEL[o.status] ?? o.status}` : '';
     const pago = comValores && o.pagamentos.length ? ` · ${[...new Set(o.pagamentos.map(p => p.metodo))].join('/')}` : '';
-    return `#${o.numeroOrdem} · ${o.cliente.nome} · ${item}${comValores ? ` · R$ ${o.valorTotal.toFixed(2)}` : ''} · ${lavadores}${status}${pago}`;
+    return `#${o.numeroOrdem} · ${o.cliente.nome} · ${item}${comValores ? ` · R$ ${fmtValor(o.valorTotal)}` : ''} · ${lavadores}${status}${pago}`;
   });
   const resto = ordens.length > LISTA_MAX ? `\n(+${ordens.length - LISTA_MAX} ordens não listadas)` : '';
 
-  return `${ordens.length} ${rotulo}${filtro ? ` (${filtro})` : ''}${comValores ? `. Total: R$ ${total.toFixed(2)}` : ''}.\n${linhas.join('\n')}${resto}`;
+  return `${ordens.length} ${rotulo}${filtro ? ` (${filtro})` : ''}${comValores ? `. Total: R$ ${fmtValor(total)}` : ''}.\n${linhas.join('\n')}${resto}`;
 }
 
 const fmtHora = (d: Date) => d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -259,7 +260,7 @@ async function detalheOrdemImpl(numero: number, empresaId: string, comValores: b
   const emp = await prisma.empresa.findUnique({ where: { id: empresaId }, select: { usuarioId: true } });
   const sol = emp ? await prisma.solicitacaoLavagem.findFirst({ where: { usuarioId: emp.usuarioId, ordemId: o.id }, select: { numero: true, aceitaPorNome: true } }) : null;
 
-  const r = (v: number) => `R$ ${v.toFixed(2)}`;
+  const r = (v: number) => `R$ ${fmtValor(v)}`;
   const item = o.veiculo ? `${[o.veiculo.modelo, o.veiculo.cor].filter(Boolean).join(' ')} ${o.veiculo.placa}` : (o.itemAvulso ?? 'item avulso');
   const servicos = o.items.map(i => {
     const nome = i.servico?.nome ?? i.adicional?.nome ?? i.nomeCustom ?? 'serviço';
@@ -341,7 +342,7 @@ export async function consultarPlacaImpl(placaBruta: string, empresaId: string, 
   }
 
   const partes: string[] = [];
-  const valor = (v: number) => comValores ? ` · R$ ${v.toFixed(2)}` : '';
+  const valor = (v: number) => comValores ? ` · R$ ${fmtValor(v)}` : '';
 
   if (veiculoDaEmpresa) {
     const desc = [veiculo.modelo, veiculo.cor, veiculo.ano, veiculo.subtipoVeiculo ?? veiculo.tipoVeiculo].filter(Boolean).join(' · ');
@@ -350,7 +351,7 @@ export async function consultarPlacaImpl(placaBruta: string, empresaId: string, 
     if (ordens.length === 0) {
       partes.push('Nenhuma ordem desta empresa com essa placa.');
     } else {
-      const total = comValores ? ` · total R$ ${(totais._sum.valorTotal ?? 0).toFixed(2)}` : '';
+      const total = comValores ? ` · total R$ ${fmtValor((totais._sum.valorTotal ?? 0))}` : '';
       const linhas = ordens.map(o => {
         const servicos = o.items.map(i => {
           const nome = i.servico?.nome ?? i.adicional?.nome ?? i.nomeCustom ?? 'serviço';
@@ -447,6 +448,6 @@ export async function executarFerramentaLavador(
     const dia = o.dataFim ? new Date(o.dataFim).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) : '';
     return `${dia} ${o.veiculo?.modelo ?? 'item avulso'}${o.veiculo?.placa ? ` (${o.veiculo.placa})` : ''}`;
   });
-  return `${ordens.length} ordens finalizadas de ${inicio} a ${fim}. Comissão nesse período: R$ ${ganho.toFixed(2)} (ainda a receber: R$ ${aReceber.toFixed(2)}).\n` +
+  return `${ordens.length} ordens finalizadas de ${inicio} a ${fim}. Comissão nesse período: R$ ${fmtValor(ganho)} (ainda a receber: R$ ${fmtValor(aReceber)}).\n` +
     `Carros${ordens.length > 40 ? ' (os 40 mais recentes)' : ''}: ${carros.join('; ')}`;
 }

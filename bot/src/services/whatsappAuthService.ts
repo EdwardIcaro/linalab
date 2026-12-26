@@ -4,6 +4,7 @@
  */
 
 import prisma from '../db';
+import { lidConhecido } from '../utils/waJid';
 
 export type WhatsAppUserType = 'admin' | 'lavador' | 'funcionario' | 'unknown';
 
@@ -48,7 +49,11 @@ function getBrPhoneVariants(digits: string): string[] {
  */
 export async function identifyWhatsAppUser(phoneNumber: string): Promise<WhatsAppUser> {
   const rawPhone  = phoneNumber.replace(/\D/g, '');
-  const variants  = getBrPhoneVariants(rawPhone);
+  // Cadastro antigo pode ter o LID no lugar do telefone: aceita os dois (só o LID inteiro,
+  // sem as variantes de 8/11 dígitos, que serviriam só para telefone).
+  const lid       = lidConhecido(phoneNumber);
+  const variants  = [...new Set([...getBrPhoneVariants(rawPhone), ...(lid ? [lid] : [])])];
+  const jids      = [phoneNumber, ...(lid ? [`${lid}@lid`] : [])];
 
   // 1. Verificar se é admin cadastrado em alguma empresa
   // cast para any: empresaId existe no schema mas precisa de prisma generate após migration
@@ -56,7 +61,7 @@ export async function identifyWhatsAppUser(phoneNumber: string): Promise<WhatsAp
     where: {
       ativo: true,
       OR: [
-        { jid: phoneNumber },
+        { jid: { in: jids } },
         ...variants.map(v => ({ telefone: { contains: v } })),
       ],
     },
@@ -111,7 +116,7 @@ export async function identifyWhatsAppUser(phoneNumber: string): Promise<WhatsAp
       ativo: true,
       subaccountId: { not: null },
       OR: [
-        { jid: phoneNumber },
+        { jid: { in: jids } },
         ...variants.map(v => ({ telefone: { contains: v } })),
       ],
     },

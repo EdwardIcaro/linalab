@@ -7,6 +7,23 @@
  * sempre que ele é conhecido (ou descoberto na hora) e só cai no telefone se não houver.
  */
 
+// Telefone (dígitos) → LID (dígitos) de quem já escreveu. Cadastros antigos guardam o LID no
+// lugar do telefone (vínculo feito quando o LID ainda não resolvia); agora que o Baileys 7
+// resolve o telefone, a identificação precisa aceitar os dois, senão responde "não cadastrado".
+const telParaLid = new Map<string, string>();
+
+export function lembrarLid(telefone: string, lid: string): void {
+  const tel = telefone.replace(/\D/g, '');
+  const l = lid.split('@')[0].replace(/\D/g, '');
+  if (tel && l) telParaLid.set(tel, l);
+}
+
+/** LID (só dígitos) conhecido para o telefone/JID, ou null. */
+export function lidConhecido(jidOuTelefone: string): string | null {
+  if (jidOuTelefone.endsWith('@lid')) return jidOuTelefone.split('@')[0];
+  return telParaLid.get(jidOuTelefone.split('@')[0].replace(/\D/g, '')) ?? null;
+}
+
 /** JID final para enviar: o @lid do telefone quando existir, senão o próprio JID. */
 export async function jidParaEnvio(sock: any, jid: string): Promise<string> {
   if (!jid.endsWith('@s.whatsapp.net')) return jid; // @lid, grupo, broadcast: já servem

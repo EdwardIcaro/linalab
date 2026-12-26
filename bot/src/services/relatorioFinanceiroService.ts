@@ -9,6 +9,7 @@ import prisma from '../db';
 import { gerarTokenCurto } from '../utils/tokenUtils';
 import { chatCompletion } from './groqService';
 import { getMonthRangeBRT } from '../utils/dateUtils';
+import { fmtValor } from '../utils/formatoNumero';
 
 const CATEGORIAS_SAIDA = ['Produtos', 'Contas', 'Manutenção', 'Vale/Adiantamento', 'Outros'];
 const LINK_EXPIRA_DIAS = 7;
@@ -98,13 +99,13 @@ async function gerarInsightIA(dados: {
 }): Promise<string> {
   const categoriasTexto = dados.categorias
     .slice().sort((a, b) => b.valor - a.valor)
-    .map(c => `${c.nome}: R$ ${c.valor.toFixed(2)}`).join(', ');
+    .map(c => `${c.nome}: R$ ${fmtValor(c.valor)}`).join(', ');
 
   const prompt = `Analise a saúde financeira do mês de uma empresa e escreva uma observação curta (2-3 frases, direto ao ponto, sem saudação).
 Dados:
-- Entradas: R$ ${dados.entradas.toFixed(2)} (mês anterior: R$ ${dados.entradasMesAnt.toFixed(2)})
-- Saídas: R$ ${dados.saidas.toFixed(2)} (mês anterior: R$ ${dados.saidasMesAnt.toFixed(2)})
-- Saldo: R$ ${dados.saldo.toFixed(2)}
+- Entradas: R$ ${fmtValor(dados.entradas)} (mês anterior: R$ ${fmtValor(dados.entradasMesAnt)})
+- Saídas: R$ ${fmtValor(dados.saidas)} (mês anterior: R$ ${fmtValor(dados.saidasMesAnt)})
+- Saldo: R$ ${fmtValor(dados.saldo)}
 - Saídas por categoria: ${categoriasTexto || 'sem dados'}
 - Índice de saúde financeira (HP, 0-100): ${dados.hp}
 

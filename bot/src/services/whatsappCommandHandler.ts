@@ -14,12 +14,14 @@ import { FERRAMENTAS, executarFerramenta, FERRAMENTAS_LAVADOR, executarFerrament
 import type { ChatCompletionTool } from 'groq-sdk/resources/chat/completions';
 import { registrarEvento, formatarErro } from './ownerNotificationService';
 import { identifyWhatsAppUser, hasPermission, getDeniedAccessMessage, getPermissionDeniedMessage, DEFAULT_LAVADOR_FEATURES, type WhatsAppUser } from './whatsappAuthService';
+import { lidConhecido } from '../utils/waJid';
 import { getContext, setContext, clearContext, detectEmpresaNoTexto } from './adminContextStore';
 import { handleOwnerModeMessage } from './ownerModeService';
 import { ehComandoTv, podeControlarTv, handleComandoTv } from './fireTvService';
 import { gerarPixParaOrdem } from './pixService';
 import { sendImageBuffer } from './baileyService';
 import { getWorkdayRangeBRT, getDateRangeBRT, getFixedDayRangeBRT, getTodayFixedRangeBRT, getTodayStrBRT, getMonthRangeBRT, getTodayRangeBRT } from '../utils/dateUtils';
+import { fmtValor } from '../utils/formatoNumero';
 import {
   pendingReports,
   hasPendingAdminReportView,
@@ -400,18 +402,23 @@ type DpFunc = { id: string; nome: string; empresaId: string; cargaHorariaDia: nu
 async function resolveWppDpFuncionario(jid: string): Promise<DpFunc | null> {
   const sel = { id: true, nome: true, empresaId: true, cargaHorariaDia: true };
 
+  // Cadastro antigo pode guardar o LID no lugar do telefone: tenta os dois
+  const lid = lidConhecido(jid);
+  const jids = [jid, ...(lid ? [`${lid}@lid`] : [])];
+
   // 1. Por wppJid direto
   const porJid = await (prisma as any).dpFuncionario.findFirst({
-    where: { wppJid: jid, status: 'ATIVO' }, select: sel,
+    where: { wppJid: { in: jids }, status: 'ATIVO' }, select: sel,
   }) as DpFunc | null;
   if (porJid) return porJid;
 
   // 2. Lavador com telefone = phone extraído do JID → dpFuncionario.lavadorId
   const phone = jid.replace('@s.whatsapp.net', '').replace(/\D/g, '');
   if (!phone) return null;
+  const phones = [...new Set([phone, ...(lid ? [lid] : [])])];
 
   const lavador = await (prisma.lavador as any).findFirst({
-    where: { telefone: phone }, select: { id: true },
+    where: { telefone: { in: phones }, ativo: true }, select: { id: true },
   }) as { id: string } | null;
   if (lavador) {
     const porLavador = await (prisma as any).dpFuncionario.findFirst({
@@ -422,7 +429,7 @@ async function resolveWppDpFuncionario(jid: string): Promise<DpFunc | null> {
 
   // 3. dpFuncionario standalone com telefone = phone
   return await (prisma as any).dpFuncionario.findFirst({
-    where: { telefone: phone, status: 'ATIVO', lavadorId: null }, select: sel,
+    where: { telefone: { in: phones }, status: 'ATIVO', lavadorId: null }, select: sel,
   }) as DpFunc | null;
 }
 
@@ -1356,8 +1363,8 @@ async function executarFerramentaGestao(nome: string, args: any, empresaId: stri
       if (!contas.length) return `Nenhuma conta pendente vencendo nos próximos ${dias} dias.`;
       const hoje = getDateRangeBRT(getTodayStrBRT()).start;
       const total = contas.reduce((s, c) => s + c.valor, 0);
-      return `${contas.length} conta(s) pendente(s) até ${dias} dias. Total R$ ${total.toFixed(2)}.\n` + contas.map(c =>
-        `• ${c.descricao}${c.fornecedorNome ? ` (${c.fornecedorNome})` : ''} — R$ ${c.valor.toFixed(2)} — vence ${c.vencimento.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${c.vencimento < hoje ? ' · ATRASADA' : ''}`
+      return `${contas.length} conta(s) pendente(s) até ${dias} dias. Total R$ ${fmtValor(total)}.\n` + contas.map(c =>
+        `• ${c.descricao}${c.fornecedorNome ? ` (${c.fornecedorNome})` : ''} — R$ ${fmtValor(c.valor)} — vence ${c.vencimento.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${c.vencimento < hoje ? ' · ATRASADA' : ''}`
       ).join('\n');
     }
     case 'solicitacoesLocaliza': {
@@ -1368,7 +1375,7 @@ async function executarFerramentaGestao(nome: string, args: any, empresaId: stri
       });
       if (!sols.length) return 'Nenhuma solicitação da Localiza esperando aceite.';
       return `${sols.length} solicitação(ões) esperando aceite (aceitar é pelo sistema, no index):\n` + sols.map(x =>
-        `• Nº ${x.numero} — ${x.placa}${x.tipo ? ` — ${x.tipo}` : ''}${x.precoTexto || x.preco ? ` — ${x.precoTexto ?? `R$ ${x.preco!.toFixed(2)}`}` : ''}${x.agencia ? ` — ${x.agencia}` : ''} — chegou ${x.createdAt.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+        `• Nº ${x.numero} — ${x.placa}${x.tipo ? ` — ${x.tipo}` : ''}${x.precoTexto || x.preco ? ` — ${x.precoTexto ?? `R$ ${fmtValor(x.preco!)}`}` : ''}${x.agencia ? ` — ${x.agencia}` : ''} — chegou ${x.createdAt.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
       ).join('\n');
     }
     case 'equipe': return txt(await handleLavadoresCommand(empresaId));
@@ -2165,13 +2172,13 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
   r += `📅 POR DIA:\n`;
   for (const [chave, d] of porDia) {
     const abrev = DIA_ABREV[d.date.getDay()];
-    r += `${chave} (${abrev}): *R$ ${d.total.toFixed(2)}* | ${d.ordens.length} lavagem(ns)\n`;
+    r += `${chave} (${abrev}): *R$ ${fmtValor(d.total)}* | ${d.ordens.length} lavagem(ns)\n`;
   }
 
   // Totais gerais
   const totalFat    = faturamentoSemCortesia(ordens);
   const totalOrdens = ordens.length;
-  r += `\nTOTAL: *R$ ${totalFat.toFixed(2)}* | *${totalOrdens}* lavagem(ns)\n`;
+  r += `\nTOTAL: *R$ ${fmtValor(totalFat)}* | *${totalOrdens}* lavagem(ns)\n`;
 
   const totalCarros = ordens.filter((o: any) => o.veiculo?.tipoVeiculo === 'CARRO').length;
   const totalMotos  = ordens.filter((o: any) => o.veiculo?.tipoVeiculo === 'MOTO').length;
@@ -2192,7 +2199,7 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
     }
   }
   r += `\n💳 PAGAMENTOS:\n`;
-  r += Object.entries(porMetodo).map(([m, v]) => `${m}: *R$ ${v.toFixed(2)}*`).join('\n');
+  r += Object.entries(porMetodo).map(([m, v]) => `${m}: *R$ ${fmtValor(v)}*`).join('\n');
 
   // Saídas de caixa no período
   const saidas = await prisma.caixaRegistro.findMany({
@@ -2201,11 +2208,11 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
   });
   const totalSaidas = saidas.reduce((s, c) => s + c.valor, 0);
   if (totalSaidas > 0) {
-    r += `\n\n💸 SAÍDAS DE CAIXA: *R$ ${totalSaidas.toFixed(2)}*`;
+    r += `\n\n💸 SAÍDAS DE CAIXA: *R$ ${fmtValor(totalSaidas)}*`;
     // Listar saídas se forem poucas
     if (saidas.length <= 6) {
       for (const s of saidas) {
-        r += `\n  ${s.descricao}: *R$ ${s.valor.toFixed(2)}*`;
+        r += `\n  ${s.descricao}: *R$ ${fmtValor(s.valor)}*`;
       }
     } else {
       r += ` (${saidas.length} lançamentos)`;
@@ -2214,7 +2221,7 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
 
   // Lucro líquido estimado
   const lucro = totalFat - totalSaidas;
-  r += `\n\n💰 LUCRO ESTIMADO: *R$ ${lucro.toFixed(2)}*`;
+  r += `\n\n💰 LUCRO ESTIMADO: *R$ ${fmtValor(lucro)}*`;
 
   // Comissões totais por lavador — usa OrdemServicoLavador.ganho (já divide multi-lavador)
   const comissoesPorLavador: Record<string, { taxa: number; total: number }> = {};
@@ -2235,10 +2242,10 @@ async function handleRelatorioPeriodo(inicio: Date, fim: Date, empresaId: string
   if (Object.keys(comissoesPorLavador).length > 0) {
     r += `\n\n👷 COMISSÕES DO PERÍODO:\n`;
     for (const [nome, dados] of Object.entries(comissoesPorLavador)) {
-      r += `*${nome.toUpperCase()}* (${dados.taxa}%): *R$ ${dados.total.toFixed(2)}*\n`;
+      r += `*${nome.toUpperCase()}* (${dados.taxa}%): *R$ ${fmtValor(dados.total)}*\n`;
     }
     const totalComissoes = Object.values(comissoesPorLavador).reduce((s, d) => s + d.total, 0);
-    r += `Total: *R$ ${totalComissoes.toFixed(2)}*`;
+    r += `Total: *R$ ${fmtValor(totalComissoes)}*`;
   }
 
   return r.trim();
@@ -2276,10 +2283,10 @@ async function handleSaidasDetalhadas(inicio: Date, fim: Date, empresaId: string
   for (const s of saidas) {
     const data = s.data.toLocaleDateString('pt-BR');
     const dataLabel = iniciofmt !== fimfmt ? `${data} · ` : '';
-    r += `• ${dataLabel}${s.descricao}: *R$ ${s.valor.toFixed(2)}*\n`;
+    r += `• ${dataLabel}${s.descricao}: *R$ ${fmtValor(s.valor)}*\n`;
   }
   const total = saidas.reduce((acc, s) => acc + s.valor, 0);
-  r += `\nTotal: *R$ ${total.toFixed(2)}* (${saidas.length} lançamento(s))`;
+  r += `\nTotal: *R$ ${fmtValor(total)}* (${saidas.length} lançamento(s))`;
   return r.trim();
 }
 
@@ -2340,19 +2347,19 @@ async function handleResumoSaidas(periodoLabel: string, inicio: Date, fim: Date,
   const totalAnt = saidasAnt.reduce((s, r) => s + r.valor, 0);
 
   let r = `💸 *Resumo das Saídas — ${periodoLabel}*\n\n`;
-  r += `Total: *R$ ${total.toFixed(2)}* (${saidas.length} lançamento${saidas.length === 1 ? '' : 's'})\n`;
+  r += `Total: *R$ ${fmtValor(total)}* (${saidas.length} lançamento${saidas.length === 1 ? '' : 's'})\n`;
 
   if (totalAnt > 0) {
     const variacao = ((total - totalAnt) / totalAnt) * 100;
     const seta = variacao >= 0 ? '▲' : '▼';
-    r += `Período anterior: R$ ${totalAnt.toFixed(2)} (${seta} ${Math.abs(variacao).toFixed(0)}%)\n`;
+    r += `Período anterior: R$ ${fmtValor(totalAnt)} (${seta} ${Math.abs(variacao).toFixed(0)}%)\n`;
   }
 
   r += `\n*Por categoria:*\n`;
   const ordenado = [...porCategoria.entries()].sort((a, b) => b[1] - a[1]);
   for (const [cat, valor] of ordenado) {
     const pct = Math.round((valor / total) * 100);
-    r += `• ${cat}: *R$ ${valor.toFixed(2)}* (${pct}%)\n`;
+    r += `• ${cat}: *R$ ${fmtValor(valor)}* (${pct}%)\n`;
   }
 
   return r.trim();
@@ -2384,10 +2391,10 @@ async function handleValesLavador(nomeLavador: string, empresaId: string): Promi
     const partes = descricaoCaixa.split(' — ');
     const desc = partes.length > 1 ? partes[1] : (v.descricao ?? 'Vale');
     const data = new Date(v.data).toLocaleDateString('pt-BR');
-    r += `• ${data} · ${desc}: *R$ ${v.valor.toFixed(2)}*\n`;
+    r += `• ${data} · ${desc}: *R$ ${fmtValor(v.valor)}*\n`;
   }
   const total = vales.reduce((acc: number, v: any) => acc + v.valor, 0);
-  r += `\nTotal em aberto: *R$ ${total.toFixed(2)}* (${vales.length} vale(s))`;
+  r += `\nTotal em aberto: *R$ ${fmtValor(total)}* (${vales.length} vale(s))`;
   return r.trim();
 }
 
@@ -2479,7 +2486,7 @@ async function handleComissoesEmAberto(
       porMes[mes] = (porMes[mes] ?? 0) + getGanho(o);
     }
     const porMesFmt = Object.entries(porMes)
-      .map(([m, v]) => `  *${m}*: *R$ ${v.toFixed(2)}*`)
+      .map(([m, v]) => `  *${m}*: *R$ ${fmtValor(v)}*`)
       .join('\n');
 
     // Comparação com mês anterior (quando consultando lavador específico)
@@ -2507,7 +2514,7 @@ async function handleComissoesEmAberto(
         const diff = fatAtual - fatAnterior;
         const emoji = diff >= 0 ? '📈' : '📉';
         const sinal = diff >= 0 ? '+' : '';
-        comparacaoFmt = `\n${emoji} vs mês passado: ${sinal}R$ ${diff.toFixed(2)}`;
+        comparacaoFmt = `\n${emoji} vs mês passado: ${sinal}R$ ${fmtValor(diff)}`;
       }
     }
 
@@ -2516,14 +2523,14 @@ async function handleComissoesEmAberto(
       const modelo = (o.veiculo?.modelo ?? 'Veículo').toUpperCase();
       const data = o.createdAt.toLocaleDateString('pt-BR');
       const com = getGanho(o);
-      return `  • ${data} · ${modelo}: *R$ ${com.toFixed(2)}*`;
+      return `  • ${data} · ${modelo}: *R$ ${fmtValor(com)}*`;
     }).join('\n');
     const maisLabel = ordens.length > 10 ? `\n  _...e mais ${ordens.length - 10} ordens_` : '';
 
     resultado += `👤 *${lav.nome.toUpperCase()}* (${lav.comissao}%)\n` +
-      `Comissão bruta: *R$ ${totalCom.toFixed(2)}*\n` +
-      `Adiantamentos: *R$ ${totalAdiant.toFixed(2)}*\n` +
-      `A receber: *R$ ${comLiquida.toFixed(2)}*` +
+      `Comissão bruta: *R$ ${fmtValor(totalCom)}*\n` +
+      `Adiantamentos: *R$ ${fmtValor(totalAdiant)}*\n` +
+      `A receber: *R$ ${fmtValor(comLiquida)}*` +
       comparacaoFmt +
       `\n\nOrdens (${ordens.length}):\n${ordensDetalhe}${maisLabel}\n\n`;
   }
@@ -2563,14 +2570,14 @@ async function handleFechamentoCaixa(empresaId: string, data: Date): Promise<str
 
   // Abertura
   if (abertura) {
-    r += `🔓 Abertura: *R$ ${abertura.valorInicial.toFixed(2)}*\n`;
+    r += `🔓 Abertura: *R$ ${fmtValor(abertura.valorInicial)}*\n`;
   } else {
     r += `🔓 Abertura: _não registrada_\n`;
   }
 
   // Sem fechamento → mostra só o básico e encerra
   if (!fechamento) {
-    r += `📉 Saídas: *R$ ${saidas.toFixed(2)}*\n`;
+    r += `📉 Saídas: *R$ ${fmtValor(saidas)}*\n`;
     r += `\n🔒 Fechamento: _não realizado neste dia_`;
     return r.trim();
   }
@@ -2582,8 +2589,8 @@ async function handleFechamentoCaixa(empresaId: string, data: Date): Promise<str
     `_${fechamento.status}_`;
 
   // Faturamento real (receita bruta dos pagamentos) + saídas + status
-  r += `💵 Faturamento do dia: *R$ ${fechamento.faturamentoDia.toFixed(2)}*\n`;
-  r += `📉 Saídas: *R$ ${saidas.toFixed(2)}*\n`;
+  r += `💵 Faturamento do dia: *R$ ${fmtValor(fechamento.faturamentoDia)}*\n`;
+  r += `📉 Saídas: *R$ ${fmtValor(saidas)}*\n`;
   r += `\nStatus: *${statusBadge}*\n`;
 
   // relatorio salvo: { METODO: { digitado, computado, diferenca } }
@@ -2604,32 +2611,32 @@ async function handleFechamentoCaixa(empresaId: string, data: Date): Promise<str
       if (metodo === 'NFE' && Math.abs(m.digitado) < 0.01 && Math.abs(m.computado) < 0.01) continue;
       let marca: string;
       if (Math.abs(m.diferenca) < 0.01)   marca = '✅';
-      else if (m.diferenca > 0)           marca = `📈 +${m.diferenca.toFixed(2)}`;
-      else                                marca = `📉 −${Math.abs(m.diferenca).toFixed(2)}`;
-      r += `${labels[metodo]}: R$ ${m.digitado.toFixed(2)} × R$ ${m.computado.toFixed(2)}  ${marca}\n`;
+      else if (m.diferenca > 0)           marca = `📈 +${fmtValor(m.diferenca)}`;
+      else                                marca = `📉 −${fmtValor(Math.abs(m.diferenca))}`;
+      r += `${labels[metodo]}: R$ ${fmtValor(m.digitado)} × R$ ${fmtValor(m.computado)}  ${marca}\n`;
     }
   } else {
     // Fechamentos antigos sem relatório JSON: mostra só o digitado
-    r += `Dinheiro: R$ ${fechamento.dinheiro.toFixed(2)}\n`;
-    r += `PIX: R$ ${fechamento.pix.toFixed(2)}\n`;
-    r += `Cartão: R$ ${fechamento.cartao.toFixed(2)}\n`;
-    if (fechamento.nfe) r += `NFe: R$ ${fechamento.nfe.toFixed(2)}\n`;
+    r += `Dinheiro: R$ ${fmtValor(fechamento.dinheiro)}\n`;
+    r += `PIX: R$ ${fmtValor(fechamento.pix)}\n`;
+    r += `Cartão: R$ ${fmtValor(fechamento.cartao)}\n`;
+    if (fechamento.nfe) r += `NFe: R$ ${fmtValor(fechamento.nfe)}\n`;
   }
 
   const totalDigitado = fechamento.pix + fechamento.dinheiro + fechamento.cartao + (fechamento.nfe ?? 0);
-  r += `Total digitado: *R$ ${totalDigitado.toFixed(2)}*\n`;
+  r += `Total digitado: *R$ ${fmtValor(totalDigitado)}*\n`;
 
   // Divergências — separando dinheiro físico (sobra/falta real) de eletrônico (erro de digitação)
   if (rel) {
     const difDin = rel.DINHEIRO?.diferenca ?? 0;
     if (Math.abs(difDin) > 0.01) {
       const sinal = difDin > 0 ? '📈 Sobra em dinheiro' : '📉 Falta em dinheiro';
-      r += `\n${sinal}: *R$ ${Math.abs(difDin).toFixed(2)}*`;
+      r += `\n${sinal}: *R$ ${fmtValor(Math.abs(difDin))}*`;
     }
     const difEletronico = ['PIX','CARTAO','NFE']
       .reduce((a, mt) => a + Math.abs(rel![mt]?.diferenca ?? 0), 0);
     if (difEletronico > 0.01) {
-      r += `\n⚠️ Divergência eletrônica (PIX/Cartão/NFe): *R$ ${difEletronico.toFixed(2)}* — conferir digitação`;
+      r += `\n⚠️ Divergência eletrônica (PIX/Cartão/NFe): *R$ ${fmtValor(difEletronico)}* — conferir digitação`;
     }
     if (Math.abs(difDin) < 0.01 && difEletronico < 0.01) {
       r += `\n✅ Sem divergência`;
@@ -2662,16 +2669,16 @@ async function handleFechamentoDetalhes(empresaId: string, fechamentoId: string)
     msg += `👤 Fechado por: ${fechamento.fechadoPor || 'N/A'}\n\n`;
 
     msg += `📊 *Valores Digitados:*\n`;
-    msg += `💵 Dinheiro: *R$ ${fechamento.dinheiro.toFixed(2)}*\n`;
-    msg += `📱 PIX: *R$ ${fechamento.pix.toFixed(2)}*\n`;
-    msg += `💳 Cartão: *R$ ${fechamento.cartao.toFixed(2)}*\n`;
-    if (fechamento.nfe) msg += `🧾 NFe: *R$ ${fechamento.nfe.toFixed(2)}*\n`;
+    msg += `💵 Dinheiro: *R$ ${fmtValor(fechamento.dinheiro)}*\n`;
+    msg += `📱 PIX: *R$ ${fmtValor(fechamento.pix)}*\n`;
+    msg += `💳 Cartão: *R$ ${fmtValor(fechamento.cartao)}*\n`;
+    if (fechamento.nfe) msg += `🧾 NFe: *R$ ${fmtValor(fechamento.nfe)}*\n`;
 
     msg += `\n📊 *Valores Computados (Sistema):*\n`;
-    if (relatorio.DINHEIRO) msg += `💵 Dinheiro: *R$ ${relatorio.DINHEIRO.computado.toFixed(2)}*\n`;
-    if (relatorio.PIX) msg += `📱 PIX: *R$ ${relatorio.PIX.computado.toFixed(2)}*\n`;
-    if (relatorio.CARTAO) msg += `💳 Cartão: *R$ ${relatorio.CARTAO.computado.toFixed(2)}*\n`;
-    if (relatorio.NFE) msg += `🧾 NFe: *R$ ${relatorio.NFE.computado.toFixed(2)}*\n`;
+    if (relatorio.DINHEIRO) msg += `💵 Dinheiro: *R$ ${fmtValor(relatorio.DINHEIRO.computado)}*\n`;
+    if (relatorio.PIX) msg += `📱 PIX: *R$ ${fmtValor(relatorio.PIX.computado)}*\n`;
+    if (relatorio.CARTAO) msg += `💳 Cartão: *R$ ${fmtValor(relatorio.CARTAO.computado)}*\n`;
+    if (relatorio.NFE) msg += `🧾 NFe: *R$ ${fmtValor(relatorio.NFE.computado)}*\n`;
 
     msg += `\n⚖️ *Diferenças:*\n`;
     let temDiferenca = false;
@@ -2680,7 +2687,7 @@ async function handleFechamentoDetalhes(empresaId: string, fechamentoId: string)
       if (Math.abs(diff) > 0.01) {
         temDiferenca = true;
         const sinal = diff > 0 ? '📈' : '📉';
-        msg += `${sinal} ${metodo}: *R$ ${diff.toFixed(2)}*\n`;
+        msg += `${sinal} ${metodo}: *R$ ${fmtValor(diff)}*\n`;
       }
     }
     if (!temDiferenca) msg += `✅ Sem divergências\n`;
@@ -2739,7 +2746,7 @@ async function handlePatioCommand(empresaId: string): Promise<string> {
     resultado += `  Cliente: ${ordem.cliente.nome}\n`;
     resultado += `  Entrada: *${horarioEntrada}*\n`;
     resultado += `  Lavador: ${ordem.lavador?.nome ?? '(sem atribuição)'}\n`;
-    resultado += `  Valor: *R$ ${ordem.valorTotal.toFixed(2)}*\n\n`;
+    resultado += `  Valor: *R$ ${fmtValor(ordem.valorTotal)}*\n\n`;
   }
 
   return resultado.trim();
@@ -2779,7 +2786,7 @@ async function handleSaudacaoLavador(from: string, lavadorId: string, empresaId:
 
   let msg = `${saudacao}, *${primeiroNome}*! ${emoji}\n\n`;
   if (ordens.length > 0) {
-    msg += `📊 Hoje: *${ordens.length} ${ordens.length === 1 ? 'ordem' : 'ordens'}* · 💰 *R$ ${comDia.toFixed(2)}*\n\n`;
+    msg += `📊 Hoje: *${ordens.length} ${ordens.length === 1 ? 'ordem' : 'ordens'}* · 💰 *R$ ${fmtValor(comDia)}*\n\n`;
   } else {
     msg += `📊 Nenhuma ordem finalizada hoje ainda.\n\n`;
   }
@@ -2870,13 +2877,13 @@ async function handleStatusLavador(lavadorId: string, empresaId: string): Promis
 
   let msg = `━━━━━━━━━━━━━━━\n📊 *STATUS — HOJE*\n━━━━━━━━━━━━━━━\n\n`;
   msg += `🚗 *${ordensDia.length}* ${ordensDia.length === 1 ? 'ordem' : 'ordens'} finalizada(s)\n`;
-  msg += `💵 Faturamento: R$ ${fatDia.toFixed(2)}\n`;
-  msg += `👷 Sua comissão: *R$ ${comDia.toFixed(2)}*\n\n`;
+  msg += `💵 Faturamento: R$ ${fmtValor(fatDia)}\n`;
+  msg += `👷 Sua comissão: *R$ ${fmtValor(comDia)}*\n\n`;
 
   msg += `━━━━━━━━━━━━━━━\n📅 *ESTE MÊS*\n━━━━━━━━━━━━━━━\n\n`;
   msg += `🚗 *${ordensMes.length}* ${ordensMes.length === 1 ? 'ordem' : 'ordens'}\n`;
-  msg += `💵 Faturamento: R$ ${fatMes.toFixed(2)}\n`;
-  msg += `👷 Comissão bruta: *R$ ${comMes.toFixed(2)}*`;
+  msg += `💵 Faturamento: R$ ${fmtValor(fatMes)}\n`;
+  msg += `👷 Comissão bruta: *R$ ${fmtValor(comMes)}*`;
 
   if (portalLink) msg += `\n\n🔗 _Detalhes completos: ${portalLink}_`;
 
@@ -2937,7 +2944,7 @@ async function handleComissoesLavador(lavadorId: string, empresaId: string): Pro
   }
 
   const porMesFmt = Object.entries(porMes)
-    .map(([m, v]) => `📅 *${m.charAt(0).toUpperCase() + m.slice(1)}*: R$ ${v.toFixed(2)}`)
+    .map(([m, v]) => `📅 *${m.charAt(0).toUpperCase() + m.slice(1)}*: R$ ${fmtValor(v)}`)
     .join('\n');
 
   return `━━━━━━━━━━━━━━━\n` +
@@ -2946,7 +2953,7 @@ async function handleComissoesLavador(lavadorId: string, empresaId: string): Pro
     `📋 *${ordens.length}* ${ordens.length === 1 ? 'ordem' : 'ordens'} a receber\n\n` +
     `${porMesFmt}\n\n` +
     `━━━━━━━━━━━━━━━\n` +
-    `💵 Total: *R$ ${totalCom.toFixed(2)}*\n` +
+    `💵 Total: *R$ ${fmtValor(totalCom)}*\n` +
     `━━━━━━━━━━━━━━━`;
 }
 
@@ -2986,15 +2993,15 @@ async function buildContextForDate(empresaId: string, date: Date): Promise<strin
     const saidas   = caixa.filter(c => c.tipo === 'SAIDA').reduce((s, c) => s + c.valor, 0);
 
     let ctx = `\n=== ${dataLabel.toUpperCase()} ===\n`;
-    ctx += `Ordens: ${ordens.length} | Faturamento: R$ ${fat.toFixed(2)}\n`;
+    ctx += `Ordens: ${ordens.length} | Faturamento: R$ ${fmtValor(fat)}\n`;
     ctx += `Finalizadas: ${ordens.filter(o => o.status === 'FINALIZADO').length} | Em andamento: ${ordens.filter(o => o.status === 'EM_ANDAMENTO').length}\n`;
-    ctx += `Caixa: Entradas R$ ${entradas.toFixed(2)} | Saídas R$ ${saidas.toFixed(2)} | Saldo R$ ${(entradas - saidas).toFixed(2)}\n`;
+    ctx += `Caixa: Entradas R$ ${fmtValor(entradas)} | Saídas R$ ${fmtValor(saidas)} | Saldo R$ ${fmtValor((entradas - saidas))}\n`;
 
     for (const lav of lavadores) {
       const ords = ordens.filter(o => o.lavadorId === lav.id);
       if (ords.length > 0) {
         const fatLav = faturamentoSemCortesia(ords);
-        ctx += `• ${lav.nome}: ${ords.length} ordem(ns), R$ ${fatLav.toFixed(2)}\n`;
+        ctx += `• ${lav.nome}: ${ords.length} ordem(ns), R$ ${fmtValor(fatLav)}\n`;
       }
     }
 
@@ -3140,26 +3147,26 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     // --- DIA ---
     ctx += `=== HOJE ===\n`;
     const fatDia = faturamentoSemCortesia(ordensDia);
-    ctx += `Finalizadas: *${ordensDia.length}* | Faturamento: *R$ ${fatDia.toFixed(2)}*\n`;
+    ctx += `Finalizadas: *${ordensDia.length}* | Faturamento: *R$ ${fmtValor(fatDia)}*\n`;
     ctx += `Pátio agora: *${ordensDiaPatio.filter(o => o.status === 'EM_ANDAMENTO').length}* em andamento, `;
     ctx += `*${ordensDiaPatio.filter(o => o.status === 'PENDENTE').length}* pendentes, `;
     ctx += `*${ordensDiaPatio.filter(o => o.status === 'AGUARDANDO_PAGAMENTO').length}* aguardando pagamento\n`;
-    ctx += `Caixa: Entradas *R$ ${entradasDia.toFixed(2)}* | Saídas *R$ ${saidasDia.toFixed(2)}* | Saldo *R$ ${(entradasDia - saidasDia).toFixed(2)}*\n\n`;
+    ctx += `Caixa: Entradas *R$ ${fmtValor(entradasDia)}* | Saídas *R$ ${fmtValor(saidasDia)}* | Saldo *R$ ${fmtValor((entradasDia - saidasDia))}*\n\n`;
 
     ctx += `Lavadores hoje:\n`;
     for (const lav of lavadores) {
       const qtd = contaOrdensLavador(ordensDia, lav.id);
       const fat = faturamentoSemCortesia(ordensDia.filter(o => o.lavadorId === lav.id || o.ordemLavadores.some((x: any) => x.lavadorId === lav.id)));
       const com = calcGanhoLavador(ordensDia, lav.id, lav.comissao);
-      ctx += `• *${lav.nome}*: *${qtd}* ordem(ns), faturamento *R$ ${fat.toFixed(2)}*, comissão hoje *R$ ${com.toFixed(2)}*\n`;
+      ctx += `• *${lav.nome}*: *${qtd}* ordem(ns), faturamento *R$ ${fmtValor(fat)}*, comissão hoje *R$ ${fmtValor(com)}*\n`;
     }
     ctx += '\n';
 
     // --- MÊS ---
     ctx += `=== MÊS ATUAL (${mesNomeFmt}) ===\n`;
     const fatMes = faturamentoSemCortesia(ordensMes);
-    ctx += `Finalizadas: *${ordensMes.length}* | Faturamento total: *R$ ${fatMes.toFixed(2)}*\n`;
-    ctx += `Caixa mês: Entradas *R$ ${entradasMes.toFixed(2)}* | Saídas *R$ ${saidasMes.toFixed(2)}* | Saldo *R$ ${(entradasMes - saidasMes).toFixed(2)}*\n\n`;
+    ctx += `Finalizadas: *${ordensMes.length}* | Faturamento total: *R$ ${fmtValor(fatMes)}*\n`;
+    ctx += `Caixa mês: Entradas *R$ ${fmtValor(entradasMes)}* | Saídas *R$ ${fmtValor(saidasMes)}* | Saldo *R$ ${fmtValor((entradasMes - saidasMes))}*\n\n`;
 
     ctx += `Comissões do mês por lavador:\n`;
     for (const lav of lavadores) {
@@ -3167,7 +3174,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
       const fatLav = faturamentoSemCortesia(ordensMes.filter(o => o.lavadorId === lav.id || o.ordemLavadores.some((x: any) => x.lavadorId === lav.id)));
       const comMes = calcGanhoLavador(ordensMes, lav.id, lav.comissao);
       const adiant = adiantamentos.filter(a => a.lavadorId === lav.id).reduce((s, a) => s + a.valor, 0);
-      ctx += `• *${lav.nome}*: *${qtdMes}* ordem(ns), fat. *R$ ${fatLav.toFixed(2)}*, comissão bruta *R$ ${comMes.toFixed(2)}*, adiant. *R$ ${adiant.toFixed(2)}*, líquido *R$ ${(comMes - adiant).toFixed(2)}*\n`;
+      ctx += `• *${lav.nome}*: *${qtdMes}* ordem(ns), fat. *R$ ${fmtValor(fatLav)}*, comissão bruta *R$ ${fmtValor(comMes)}*, adiant. *R$ ${fmtValor(adiant)}*, líquido *R$ ${fmtValor((comMes - adiant))}*\n`;
     }
     ctx += '\n';
 
@@ -3175,15 +3182,15 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     const saidasMesAnt   = caixaMesAnterior.filter(c => c.tipo === 'SAIDA').reduce((s, c) => s + c.valor, 0);
     const fatMesAnt = faturamentoSemCortesia(ordensMesAnterior);
     ctx += `=== MÊS ANTERIOR (${mesAntNomeFmt}) ===\n`;
-    ctx += `Finalizadas: *${ordensMesAnterior.length}* | Faturamento: *R$ ${fatMesAnt.toFixed(2)}*\n`;
-    ctx += `Caixa: Entradas *R$ ${entradasMesAnt.toFixed(2)}* | Saídas *R$ ${saidasMesAnt.toFixed(2)}* | Saldo *R$ ${(entradasMesAnt - saidasMesAnt).toFixed(2)}*\n`;
+    ctx += `Finalizadas: *${ordensMesAnterior.length}* | Faturamento: *R$ ${fmtValor(fatMesAnt)}*\n`;
+    ctx += `Caixa: Entradas *R$ ${fmtValor(entradasMesAnt)}* | Saídas *R$ ${fmtValor(saidasMesAnt)}* | Saldo *R$ ${fmtValor((entradasMesAnt - saidasMesAnt))}*\n`;
 
     ctx += `Comissões do mês anterior por lavador:\n`;
     for (const lav of lavadores) {
       const qtdAnt = contaOrdensLavador(ordensMesAnterior, lav.id);
       const fatAnt = faturamentoSemCortesia(ordensMesAnterior.filter(o => o.lavadorId === lav.id || o.ordemLavadores.some((x: any) => x.lavadorId === lav.id)));
       const comAnt = calcGanhoLavador(ordensMesAnterior, lav.id, lav.comissao);
-      ctx += `• *${lav.nome}*: *${qtdAnt}* ordem(ns), faturamento *R$ ${fatAnt.toFixed(2)}*, comissão *R$ ${comAnt.toFixed(2)}*\n`;
+      ctx += `• *${lav.nome}*: *${qtdAnt}* ordem(ns), faturamento *R$ ${fmtValor(fatAnt)}*, comissão *R$ ${fmtValor(comAnt)}*\n`;
     }
     ctx += '\n';
 
@@ -3191,7 +3198,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     if (adiantamentos.length > 0) {
       ctx += `Adiantamentos pendentes (total):\n`;
       for (const a of adiantamentos) {
-        ctx += `• *${a.lavador.nome}*: *R$ ${a.valor.toFixed(2)}*\n`;
+        ctx += `• *${a.lavador.nome}*: *R$ ${fmtValor(a.valor)}*\n`;
       }
       ctx += '\n';
     }
@@ -3200,7 +3207,7 @@ async function buildDailyContext(empresaId: string): Promise<string> {
     if (fechamentosMes.length > 0) {
       ctx += `Fechamentos de comissão no mês:\n`;
       for (const f of fechamentosMes) {
-        ctx += `• *${f.lavador.nome}*: *R$ ${f.valorPago.toFixed(2)}* em ${f.data.toLocaleDateString('pt-BR')}\n`;
+        ctx += `• *${f.lavador.nome}*: *R$ ${fmtValor(f.valorPago)}* em ${f.data.toLocaleDateString('pt-BR')}\n`;
       }
       ctx += '\n';
     }
@@ -3235,10 +3242,10 @@ async function handleResumoCommand(empresaId: string): Promise<string> {
   const saidas   = caixa.filter(c => c.tipo === 'SAIDA').reduce((s, c) => s + c.valor, 0);
 
   return `📊 *RESUMO DO DIA*\n\n` +
-    `✅ Ordens finalizadas: *${ordens.length}* | Faturamento: *R$ ${fat.toFixed(2)}*\n\n` +
+    `✅ Ordens finalizadas: *${ordens.length}* | Faturamento: *R$ ${fmtValor(fat)}*\n\n` +
     `💰 CAIXA:\n` +
-    `Entradas: *R$ ${entradas.toFixed(2)}* | Saídas: *R$ ${saidas.toFixed(2)}*\n` +
-    `Saldo: *R$ ${(entradas - saidas).toFixed(2)}*\n\n` +
+    `Entradas: *R$ ${fmtValor(entradas)}* | Saídas: *R$ ${fmtValor(saidas)}*\n` +
+    `Saldo: *R$ ${fmtValor((entradas - saidas))}*\n\n` +
     `_Ordem por ordem, pátio e despesas: envie *relatório de hoje*_`;
 }
 
@@ -3295,7 +3302,7 @@ async function handleFaturamentoCommand(empresaId: string, textoLivre?: string):
     if (entries.length === 0) return lavadorFiltroNome ? `_${lavadorFiltroNome} sem ordens no período._` : '_Sem dados no período._';
     return entries
       .sort((a, b) => b[1].bruto - a[1].bruto)
-      .map(([, v]) => `• *${v.nome}*: R$ ${v.bruto.toFixed(2)} (${v.ordens} ord.)`)
+      .map(([, v]) => `• *${v.nome}*: R$ ${fmtValor(v.bruto)} (${v.ordens} ord.)`)
       .join('\n');
   };
 
@@ -3343,7 +3350,7 @@ async function handleLavadoresCommand(empresaId: string): Promise<string> {
     // Comissão incide sobre o valor total da ordem — cortesia não reduz a comissão do lavador
     const fatBrutoComissao = ords.reduce((s, o) => s + o.valorTotal, 0);
     const com = fatBrutoComissao * (lav.comissao / 100);
-    r += `• *${lav.nome}*: ${ords.length} ordem(ns) | Fat.: *R$ ${fat.toFixed(2)}* | Com.: *R$ ${com.toFixed(2)}*\n`;
+    r += `• *${lav.nome}*: ${ords.length} ordem(ns) | Fat.: *R$ ${fmtValor(fat)}* | Com.: *R$ ${fmtValor(com)}*\n`;
   }
 
   return r.trim();
@@ -3382,7 +3389,7 @@ async function handleClientesCommand(empresaId: string): Promise<string> {
   r += `\n\n`;
 
   for (const c of porCliente.values()) {
-    r += `• *${c.nome}* — ${[...c.veiculos].join(', ') || '—'} · *R$ ${c.total.toFixed(2)}*\n`;
+    r += `• *${c.nome}* — ${[...c.veiculos].join(', ') || '—'} · *R$ ${fmtValor(c.total)}*\n`;
   }
 
   return r.trim();
@@ -3412,15 +3419,15 @@ async function handleCaixaCommand(empresaId: string): Promise<string> {
   const saidas = saidasRegistros.reduce((s, c) => s + c.valor, 0);
 
   let r = `💰 *CAIXA DO DIA*\n\n`;
-  r += `Entradas: *R$ ${entradas.toFixed(2)}*\n`;
-  r += `Saídas: *R$ ${saidas.toFixed(2)}*\n`;
-  r += `Saldo: *R$ ${(entradas - saidas).toFixed(2)}*`;
+  r += `Entradas: *R$ ${fmtValor(entradas)}*\n`;
+  r += `Saídas: *R$ ${fmtValor(saidas)}*\n`;
+  r += `Saldo: *R$ ${fmtValor((entradas - saidas))}*`;
 
   const ultSaidas = saidasRegistros.slice(0, 5);
   if (ultSaidas.length > 0) {
     r += `\n\n📋 Últimas saídas:\n`;
     for (const s of ultSaidas) {
-      r += `• ${s.descricao}: *R$ ${s.valor.toFixed(2)}*\n`;
+      r += `• ${s.descricao}: *R$ ${fmtValor(s.valor)}*\n`;
     }
   }
 
@@ -3450,7 +3457,7 @@ async function handlePendentesCommand(empresaId: string): Promise<string> {
   let r = `⏳ *ORDENS ATIVAS (${ordens.length})*\n\n`;
   for (const o of ordens) {
     const modelo = (o.veiculo?.modelo ?? 'Item avulso').toUpperCase();
-    r += `#${o.numeroOrdem} · ${modelo} ${o.veiculo?.placa ?? ''} · *R$ ${o.valorTotal.toFixed(2)}*\n`;
+    r += `#${o.numeroOrdem} · ${modelo} ${o.veiculo?.placa ?? ''} · *R$ ${fmtValor(o.valorTotal)}*\n`;
     r += `  ${lbl[o.status] ?? o.status} · ${o.lavador?.nome ?? '(sem lavador)'}\n\n`;
   }
 
@@ -3730,8 +3737,8 @@ async function buildContextLavadorConversacional(message: string, empresaId: str
       `Dê uma avaliação humana do desempenho: se tá fraco, diga com leveza; se tá bem, parabenize. ` +
       `Use os números, mas não liste friamente — comente sobre eles como quem conhece a pessoa.\n\n` +
       `Lavador: ${lavador.nome} | Comissão: ${lavador.comissao}%\n` +
-      `HOJE: ${ordensDia.length} ordem(ns) | faturamento R$ ${fatDia.toFixed(2)} | comissão R$ ${comDia.toFixed(2)}\n` +
-      `MÊS: ${ordensMes.length} ordem(ns) | faturamento R$ ${fatMes.toFixed(2)} | comissão bruta R$ ${comBrutaMes.toFixed(2)} | líquida R$ ${comLiqMes.toFixed(2)}`;
+      `HOJE: ${ordensDia.length} ordem(ns) | faturamento R$ ${fmtValor(fatDia)} | comissão R$ ${fmtValor(comDia)}\n` +
+      `MÊS: ${ordensMes.length} ordem(ns) | faturamento R$ ${fmtValor(fatMes)} | comissão bruta R$ ${fmtValor(comBrutaMes)} | líquida R$ ${fmtValor(comLiqMes)}`;
   } catch {
     return null;
   }
@@ -3787,13 +3794,13 @@ async function handleLavadorEspecifico(
 
     return `👤 *${lavador.nome.toUpperCase()}*\n\n` +
       `📅 HOJE:\n` +
-      `  Ordens: *${ordensDia.length}* | Faturamento: *R$ ${fatDia.toFixed(2)}*\n` +
-      `  Comissão: *R$ ${comDia.toFixed(2)}*\n\n` +
+      `  Ordens: *${ordensDia.length}* | Faturamento: *R$ ${fmtValor(fatDia)}*\n` +
+      `  Comissão: *R$ ${fmtValor(comDia)}*\n\n` +
       `📆 MÊS ATUAL:\n` +
-      `  Ordens: *${ordensMes.length}* | Faturamento: *R$ ${fatMes.toFixed(2)}*\n` +
-      `  Comissão bruta (${lavador.comissao}%): *R$ ${comBrutaMes.toFixed(2)}*\n` +
-      `  Adiantamentos em aberto: *R$ ${totalAdiant.toFixed(2)}*\n` +
-      `  Comissão líquida a receber: *R$ ${comLiquidaMes.toFixed(2)}*`;
+      `  Ordens: *${ordensMes.length}* | Faturamento: *R$ ${fmtValor(fatMes)}*\n` +
+      `  Comissão bruta (${lavador.comissao}%): *R$ ${fmtValor(comBrutaMes)}*\n` +
+      `  Adiantamentos em aberto: *R$ ${fmtValor(totalAdiant)}*\n` +
+      `  Comissão líquida a receber: *R$ ${fmtValor(comLiquidaMes)}*`;
   } catch (error) {
     console.error('[WhatsApp] Erro ao buscar lavador:', error);
     return null;
@@ -3839,7 +3846,7 @@ function promptForSaidaStep(p: PendingSaida): string {
 
     case 'descricao':
       return (
-        `💸 *R$ ${p.valor.toFixed(2)}*\n\n` +
+        `💸 *R$ ${fmtValor(p.valor)}*\n\n` +
         `📝 *O que foi pago? (descrição breve)*\n` +
         `_Ex: Produto químico, Conta de luz, Gasolina_`
       );
@@ -3874,7 +3881,7 @@ function promptForSaidaStep(p: PendingSaida): string {
       const lavLine     = p.lavadorNome    ? `\n  👤 ${p.lavadorNome}` : '';
       return (
         `💸 *Confirmar despesa?*\n\n` +
-        `  💰 *R$ ${p.valor.toFixed(2)}*\n` +
+        `  💰 *R$ ${fmtValor(p.valor)}*\n` +
         `  📝 ${p.descricao}\n` +
         `  💳 ${formaLabel}\n` +
         `  🏷️ ${p.categoria}` +
@@ -4151,7 +4158,7 @@ async function confirmarSaida(pendingKey: string, senderName: string): Promise<s
 
     return (
       `✅ *Saída registrada!*\n\n` +
-      `  💰 R$ ${pending.valor.toFixed(2)}\n` +
+      `  💰 R$ ${fmtValor(pending.valor)}\n` +
       `  📝 ${pending.descricao || 'Saída'}\n` +
       `  💳 ${formaLabel}\n` +
       `  🏷️ ${pending.categoria}` +
@@ -4208,7 +4215,7 @@ async function handleOrdensAtivas(empresaId: string, user: WhatsAppUser): Promis
     const modelo = (o.veiculo?.modelo ?? 'Item avulso').toUpperCase();
     const placa = o.veiculo?.placa ?? '';
     const status = statusLabel[o.status] ?? o.status;
-    r += `#${o.numeroOrdem} · ${modelo} ${placa} · *R$ ${o.valorTotal.toFixed(2)}* · ${status}\n`;
+    r += `#${o.numeroOrdem} · ${modelo} ${placa} · *R$ ${fmtValor(o.valorTotal)}* · ${status}\n`;
   }
 
   r += `\n────────────────\n`;
@@ -4278,7 +4285,7 @@ async function handlePixOrdem(
     const caption =
       `💳 *PIX gerado para Ordem #${numOrdem}*\n\n` +
       `👤 ${cliente} · ${modelo} ${placa}\n` +
-      `💰 *R$ ${ordem.valorTotal.toFixed(2)}*\n` +
+      `💰 *R$ ${fmtValor(ordem.valorTotal)}*\n` +
       `⏳ Válido por ${expMin} minuto(s)\n\n` +
       `Mostre este QR Code para o cliente escanear e pagar.`;
 
