@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1b1e3f">
+<title>Conferência Localiza — Lina X</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Space+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
+<link rel="stylesheet" href="/funcionario/decola-base.css">
+<style>
+/* Conferência pós-lavagem com o Portal de Fornecedores da Localiza (protótipo aprovado 28/12/2026:
+   Features/front/conferencia-localiza.html). O robô do PC lê o portal; o backend cruza com as ordens. */
+.pagina { max-width: 980px; padding-top: calc(22px + env(safe-area-inset-top, 0px)); padding-bottom: 80px; }
+.topo { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.topo .t { flex: 1; min-width: 220px; }
+.topo h1 { margin: 0; font: 400 clamp(22px, 6vw, 32px)/1 var(--dela); text-shadow: 3px 3px 0 var(--lina); }
+.topo p { margin: 6px 0 0; font-size: 12px; opacity: .85; max-width: 66ch; }
+.sync { font: 700 11px var(--mono); opacity: .85; display: block; margin-top: 8px; }
+.sync .ok { color: #7be3a0; }
+.sync .ruim-s { color: #ffb4a3; }
+.filtros { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 4px; }
+.filtro { padding: 6px 11px; border: 2.5px solid var(--cream); border-radius: 999px; background: transparent; color: var(--cream); font: 700 11px var(--mono); cursor: pointer; }
+.filtro.on { background: var(--cream); color: var(--ink); }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0 6px; }
+.kpi { cursor: pointer; display: grid; gap: 2px; text-align: left; font: inherit; color: var(--ink); }
+.kpi .r { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.kpi .n { font: 400 26px/1.05 var(--dela); }
+.kpi .v { font: 700 12px var(--mono); }
+
+.abas { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 14px; }
+.aba { padding: 7px 12px; border: 3px solid var(--ink); border-radius: 12px; background: var(--space-2); color: var(--cream); font: 700 12px var(--mono); cursor: pointer; }
+.aba.on { background: var(--yellow); color: var(--ink); box-shadow: 3px 3px 0 var(--pink); }
+.aba .n { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--red); color: var(--cream); font-size: 10px; text-align: center; }
+
+.grupo { margin: 18px 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.grupo h2 { margin: 0; font: 400 17px/1.1 var(--dela); }
+.grupo small { font-size: 11px; opacity: .8; max-width: 70ch; }
+.lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 760px) { .lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.item { display: grid; gap: 10px; align-content: start; }
+.item-topo { display: flex; gap: 12px; align-items: center; }
+.item-topo .t { flex: 1; min-width: 0; }
+.item-topo .t b { display: block; font: 400 14px/1.2 var(--dela); }
+.item-topo .t span { display: block; font-size: 11px; color: var(--muted); }
+.dias { font: 700 11px var(--mono); padding: 2px 8px; border: 2px solid var(--ink); border-radius: 999px; white-space: nowrap; }
+.dias.alto { background: var(--red); color: var(--cream); }
+.dias.med { background: var(--yellow); }
+.det { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 12px; }
+.det span { color: var(--muted); display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.det b { font-weight: 700; overflow-wrap: anywhere; }
+.dica { padding: 7px 10px; border: 2px dashed var(--ink); border-radius: 9px; background: var(--paper); font-size: 12px; }
+.acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.acoes .btn { padding: 7px 11px; font-size: 12px; box-shadow: 3px 3px 0 var(--ink); text-decoration: none; }
+.acoes .outra { font-size: 11px; color: var(--muted); align-self: center; flex-basis: 100%; order: 9; }
+.resolvido { opacity: .6; }
+.tag-res { font: 700 11px var(--mono); color: #0b7a3b; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tag-res button { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; padding: 0; }
+.vazio { padding: 22px; text-align: center; }
+
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { text-align: left; font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px; border-bottom: 2.5px solid var(--ink); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+td.r, th.r { text-align: right; }
+.mini { font: 700 12px var(--mono); padding: 1px 6px; border: 2px solid var(--ink); border-radius: 6px; background: #fff; letter-spacing: .05em; }
+.ok { color: #0b7a3b; font-weight: 700; }
+.ruim { color: #c1361a; font-weight: 700; }
+.tabela-wrap { overflow-x: auto; }
+.nota { cursor: pointer; }
+.nota-itens td { background: var(--paper); }
+.st { font: 700 10px var(--mono); padding: 2px 7px; border-radius: 999px; border: 2px solid var(--ink); white-space: nowrap; }
+.st.pago { background: var(--green); color: var(--cream); }
+
+.zap { background: #e7fbe9; color: #10331a; border: 3px solid var(--ink); border-radius: 14px; padding: 12px 14px; font-size: 12.5px; white-space: pre-line; box-shadow: 4px 4px 0 #25d366; max-width: 460px; }
+.motivos { display: grid; gap: 8px; }
+.motivos button { text-align: left; }
+.aviso-toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 999; background: var(--ink); color: var(--cream); border: 3px solid var(--cream); border-radius: 12px; padding: 10px 16px; font: 700 12px var(--mono); max-width: 90vw; }
+.carregando { padding: 40px 0; font: 700 12px var(--mono); opacity: .8; }
+</style>
+</head>
+<body>
+<div id="ceu" aria-hidden="true"></div>
+<div id="grao" aria-hidden="true"></div>
+
+<div class="pagina">
+  <header class="topo">
+    <a class="ico-btn" href="/funcionario/index.html" title="Voltar"><i class="fas fa-arrow-left"></i></a>
+    <div class="t">
+      <h1>Conferência Localiza</h1>
+      <p>Carros que a equipe lavou × o que a Localiza fechou e pagou no Portal de Fornecedores. A Lina confere sozinha 3 vezes por dia e avisa no WhatsApp quando aparece algo novo.</p>
+      <span class="sync" id="sync"></span>
+    </div>
+    <button class="btn azul" id="btnSync"><i class="fas fa-rotate"></i> Conferir agora</button>
+  </header>
+
+  <div id="corpo"><div class="carregando">Carregando…</div></div>
+</div>
+
+<div class="folha-fundo" id="folhaResolver">
+  <div class="folha" style="--sc: var(--yellow)">
+    <div class="folha-cab"><h3>Resolver pendência<small id="resolverSub"></small></h3><button class="fechar ico-btn" data-fechar title="Fechar"><i class="fas fa-xmark"></i></button></div>
+    <div class="folha-corpo">
+      <p style="margin:0;font-size:12px">O motivo fica registrado e a pendência sai da lista e dos avisos.</p>
+      <div class="motivos" id="motivos"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/api.js"></script>
+<script>
+const AG = { AAIMP: 'Aeroporto Imperatriz', ACITZ: 'Centro Imperatriz' };
+const MOTIVOS = [
+  ['retrabalho', 'Retrabalho / reserviço'], ['já cobrado', 'Já cobrado de outro jeito'], ['ordem duplicada', 'Ordem duplicada (vou cancelar)'],
+  ['placa corrigida', 'Corrigi a placa da ordem'], ['valor corrigido', 'Corrigi o valor da ordem'], ['ignorado', 'Ignorar'],
+];
+const PORTAL_URL = 'https://fornecedor.localiza.com/portal/#/financeiro/notas-centralizadas';
+const brl = v => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dt = d => d ? new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }) : '—';
+const dth = d => d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '—';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const placa = p => `<span class="placa loc"><b>${esc(p)}</b></span>`;
+const soma = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
+
+let D = null, EMP_ATUAL = null, emp = '', aba = 'problemas', notaAberta = null, chaveResolver = null;
+const diasDesde = d => Math.max(0, Math.floor((new Date(D.geradoEm) - new Date(d)) / 864e5));
+const naEmp = o => !emp || (o && o.empresaId === emp);
+const kOrdem = o => 'ordem:' + o.id, kSl = s => 'sl:' + s.sl, kValor = s => 'valor:' + s.sl;
+const res = k => D.resolvidos[k];
+
+function toast(t) { const el = document.createElement('div'); el.className = 'aviso-toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
+
+function listas() {
+  return {
+    naoFechou: D.naoFechou.filter(naEmp),
+    semOrdem: emp ? [] : D.semOrdem, // sem ordem não dá para saber a empresa
+    difValor: D.difValor.filter(x => naEmp(x.ordem)),
+    aguardando: D.aguardando.filter(x => naEmp(x.ordem)),
+    fechados: D.fechados.filter(x => naEmp(x.ordem)),
+    recentes: D.recentes.filter(naEmp),
+  };
+}
+
+/** Link da ordem só funciona na empresa ativa (a lista de ordens é por empresa). */
+function botaoOrdem(o, rotulo) {
+  if (o.empresaId === EMP_ATUAL) return `<a class="btn" href="/funcionario/ordens.html?id=${encodeURIComponent(o.id)}">${rotulo || 'Abrir ordem'}</a>`;
+  return `<span class="outra">Ordem #${o.n} está na <b>${esc(o.emp)}</b> — troque de empresa para abrir</span>`;
+}
+function rodapeResolvido(k) {
+  const r = res(k);
+  return r ? `<div class="tag-res">✓ Resolvido: ${esc(r.motivo)}${r.porNome ? ' · ' + esc(r.porNome) : ''} · ${dt(r.em)} <button data-desfazer="${esc(k)}">desfazer</button></div>` : '';
+}
+
+function renderSync() {
+  const el = document.getElementById('sync');
+  if (!D.ultimaSync) { el.innerHTML = '<span class="ruim-s">O robô ainda não leu o portal.</span>'; return; }
+  let h = `Última conferência: <span class="ok">${dth(D.ultimaSync)}</span>`;
+  if (D.ultimoErro && D.ultimaTentativa && new Date(D.ultimaTentativa) > new Date(D.ultimaSync)) h += ` · <span class="ruim-s">a última tentativa (${dth(D.ultimaTentativa)}) falhou: ${esc(D.ultimoErro)}</span>`;
+  if (D.pedirSyncEm && (!D.ultimaTentativa || new Date(D.pedirSyncEm) > new Date(D.ultimaTentativa))) h += ' · <span class="ok">conferência pedida, o robô entra em até 1 minuto…</span>';
+  el.innerHTML = h;
+}
+
+function render() {
+  renderSync();
+  const corpo = document.getElementById('corpo');
+  if (!D.ativo) {
+    corpo.innerHTML = `<div class="cartao vazio" style="--sc:var(--blue); margin-top:16px">
+      <b style="font:400 16px var(--dela)">A conferência ainda não começou</b>
+      <p style="font-size:12px">O robô no computador do bot precisa entrar no portal da Localiza uma primeira vez. Aperte <b>Conferir agora</b>.</p></div>`;
+    return;
+  }
+  const filtros = D.empresas.length > 1 ? `<div class="filtros" id="filtros">
+    <button class="filtro ${emp ? '' : 'on'}" data-emp="">Todas as empresas</button>
+    ${D.empresas.map(e => `<button class="filtro ${emp === e.id ? 'on' : ''}" data-emp="${esc(e.id)}">${esc(e.nome)}</button>`).join('')}</div>` : '';
+  corpo.innerHTML = `${filtros}<div class="kpis" id="kpis"></div>
+    <nav class="abas" id="abas">
+      <button class="aba" data-aba="problemas">Precisa de atenção <span class="n" id="nProb">0</span></button>
+      <button class="aba" data-aba="aguardando">Fechados, esperando nota</button>
+      <button class="aba" data-aba="notas">Notas enviadas</button>
+      <button class="aba" data-aba="zap">Aviso no WhatsApp</button>
+    </nav>
+    <section class="painel" id="p-problemas"></section>
+    <section class="painel" id="p-aguardando" hidden></section>
+    <section class="painel" id="p-notas" hidden></section>
+    <section class="painel" id="p-zap" hidden></section>`;
+  renderKpis(); renderProblemas(); renderAguardando(); renderNotas(); renderZap(); trocarAba(aba);
+}
+
+function renderKpis() {
+  const L = listas();
+  const k = [
+    ['naoFechou', 'Lavados, Localiza não fechou', L.naoFechou.length, soma(L.naoFechou, o => o.valor), 'var(--red)'],
+    ['semOrdem', 'Localiza fechou, sem ordem aqui', L.semOrdem.length, soma(L.semOrdem, s => s.valor), 'var(--orange)'],
+    ['difValor', 'Valor diferente', L.difValor.length, soma(L.difValor, s => s.ordem.valor - s.valor), 'var(--yellow)'],
+    ['aguardando', 'Fechados, esperando nossa nota', L.aguardando.length, soma(L.aguardando, s => s.valor), 'var(--blue)'],
+    ['fechados', 'Fechados e em nota', L.fechados.length, soma(L.fechados, s => s.valor), 'var(--green)'],
+  ];
+  document.getElementById('kpis').innerHTML = k.map(([id, r, n, v, c]) => `
+    <button class="cartao kpi" style="--sc:${c}" data-k="${id}">
+      <span class="r">${r}</span><span class="n">${n}</span><span class="v">${id === 'difValor' ? 'diferença ' : ''}${brl(v)}</span>
+    </button>`).join('');
+  const abertos = [...L.naoFechou.map(kOrdem), ...L.semOrdem.map(kSl), ...L.difValor.map(kValor)].filter(c => !res(c)).length;
+  document.getElementById('nProb').textContent = abertos;
+}
+
+function renderProblemas() {
+  const L = listas();
+  const todasOrdens = [...D.naoFechou, ...D.recentes, ...D.fechados.map(x => x.ordem), ...D.aguardando.map(x => x.ordem), ...D.difValor.map(x => x.ordem)];
+  let h = `<div class="grupo" id="g-naoFechou"><h2>⏳ Lavados que a Localiza não fechou</h2><small>A ordem foi lançada aqui há mais de 2 dias, mas o carro não aparece no portal (nem esperando nota, nem em nota enviada). Pode ser retrabalho, carro ainda não devolvido ou ordem lançada em duplicidade.</small></div>`;
+  h += `<div class="lista">` + (L.naoFechou.length ? L.naoFechou.map(o => {
+    const c = kOrdem(o), d = diasDesde(o.fim || o.criada);
+    const dup = [...D.fechados, ...D.aguardando, ...D.difValor].find(x => x.placa === o.placa && x.ordem && x.ordem.empresaId !== o.empresaId);
+    return `<div class="cartao item ${res(c) ? 'resolvido' : ''}" style="--sc:var(--red)">
+      <div class="item-topo">${placa(o.placa)}<div class="t"><b>Ordem #${o.n} · ${esc(o.emp)}</b><span>${o.fim ? 'Finalizada ' + dth(o.fim) : 'Criada ' + dth(o.criada) + ' · ' + esc(o.status)}</span></div><span class="dias ${d > 7 ? 'alto' : 'med'}">${d} dias</span></div>
+      <div class="det"><div><span>Valor</span><b>${brl(o.valor)}</b></div><div><span>No portal</span><b class="ruim">Não encontrado</b></div></div>
+      ${dup ? `<div class="dica">⚠️ A mesma placa tem a ordem #${dup.ordem.n} na <b>${esc(dup.ordem.emp)}</b> (${dt(dup.ordem.fim || dup.ordem.criada)}), que a Localiza fechou. Pode ser a mesma lavagem lançada nas duas empresas.</div>` : ''}
+      ${rodapeResolvido(c)}
+      ${res(c) ? '' : `<div class="acoes">${botaoOrdem(o)}<a class="btn azul" href="${PORTAL_URL}" target="_blank" rel="noopener">Ver no portal</a><button class="btn" data-resolver="${esc(c)}" data-rot="Ordem #${o.n} · ${esc(o.placa)}">Resolver…</button></div>`}</div>`;
+  }).join('') : '<div class="cartao vazio">Nada aqui 🎉</div>') + `</div>`;
+
+  if (!emp) {
+    h += `<div class="grupo" id="g-semOrdem"><h2>⚠️ Localiza fechou, sem ordem no sistema</h2><small>Lavagem feita e cobrada, mas ninguém lançou a ordem. O faturamento fica fora do caixa e o lavador pode estar sem comissão.</small></div>`;
+    const umaLetra = (a, b) => a.length === b.length && [...a].filter((ch, i) => ch !== b[i]).length === 1;
+    h += `<div class="lista">` + (D.semOrdem.length ? D.semOrdem.map(s => {
+      const c = kSl(s);
+      const parecida = todasOrdens.filter(o => o && o.placa && umaLetra(o.placa, s.placa))
+        .sort((a, b) => Math.abs(new Date(a.criada) - new Date(s.abertura)) - Math.abs(new Date(b.criada) - new Date(s.abertura)))[0];
+      return `<div class="cartao item ${res(c) ? 'resolvido' : ''}" style="--sc:var(--orange)">
+        <div class="item-topo">${placa(s.placa)}<div class="t"><b>SL ${esc(s.sl)} · ${esc(AG[s.ag] || s.ag)}</b><span>Aberta ${dth(s.abertura)}</span></div><span class="dias">${brl(s.valor)}</span></div>
+        <div class="det"><div><span>Situação no portal</span><b>${s.nota ? 'NF ' + esc(s.nota) + (s.statusNota ? ' · ' + esc(s.statusNota) : '') : 'Esperando nossa nota'}</b></div><div><span>No sistema</span><b class="ruim">Sem ordem</b></div></div>
+        ${parecida ? `<div class="dica">🔎 Placa parecida no sistema: <span class="mini">${esc(parecida.placa)}</span> (ordem #${parecida.n}, ${esc(parecida.emp)}). Pode ter sido digitada errada.</div>` : ''}
+        ${rodapeResolvido(c)}
+        ${res(c) ? '' : `<div class="acoes"><a class="btn verde" href="/funcionario/nova-ordem.html?placa=${encodeURIComponent(s.placa)}">Lançar ordem</a>${parecida ? botaoOrdem(parecida, 'Abrir ordem #' + parecida.n) : ''}<button class="btn" data-resolver="${esc(c)}" data-rot="SL ${esc(s.sl)} · ${esc(s.placa)}">Resolver…</button></div>`}</div>`;
+    }).join('') : '<div class="cartao vazio">Nada aqui 🎉</div>') + `</div>`;
+  } else {
+    h += `<div class="grupo"><h2>⚠️ Localiza fechou, sem ordem no sistema</h2><small>Sem ordem não dá para saber a empresa — veja em "Todas as empresas".</small></div>`;
+  }
+
+  h += `<div class="grupo" id="g-difValor"><h2>💲 Valor diferente</h2><small>A Localiza fechou por um valor e a ordem está com outro. Corrija na ordem e marque como resolvido.</small></div>`;
+  h += `<div class="lista">` + (L.difValor.length ? L.difValor.map(s => {
+    const c = kValor(s);
+    return `<div class="cartao item ${res(c) ? 'resolvido' : ''}" style="--sc:var(--yellow)">
+      <div class="item-topo">${placa(s.placa)}<div class="t"><b>Ordem #${s.ordem.n} · ${esc(s.ordem.emp)}</b><span>SL ${esc(s.sl)} · ${esc(AG[s.ag] || s.ag)}</span></div></div>
+      <div class="det"><div><span>Localiza fechou</span><b>${brl(s.valor)}</b></div><div><span>Ordem no sistema</span><b class="ruim">${brl(s.ordem.valor)}</b></div>
+        <div><span>Nota</span><b>${s.nota ? 'NF ' + esc(s.nota) + (s.statusNota ? ' · ' + esc(s.statusNota) : '') : 'Esperando nota'}</b></div><div><span>Finalizada</span><b>${dth(s.ordem.fim)}</b></div></div>
+      ${rodapeResolvido(c)}
+      ${res(c) ? '' : `<div class="acoes">${botaoOrdem(s.ordem)}<button class="btn" data-resolver="${esc(c)}" data-rot="Ordem #${s.ordem.n} · ${esc(s.placa)}">Resolver…</button></div>`}</div>`;
+  }).join('') : '<div class="cartao vazio">Nada aqui 🎉</div>') + `</div>`;
+
+  if (L.recentes.length) {
+    h += `<div class="grupo"><h2>🕐 Lavados recentes</h2><small>Menos de 2 dias: ainda é cedo para cobrar a Localiza. Se passar disso sem fechar, sobem para a lista de cima.</small></div>
+      <div class="cartao" style="--sc:var(--blue)"><div class="tabela-wrap"><table><thead><tr><th>Placa</th><th>Ordem</th><th>Lançada</th><th class="r">Valor</th></tr></thead><tbody>
+      ${L.recentes.map(o => `<tr><td><span class="mini">${esc(o.placa)}</span></td><td>#${o.n} <small>${esc(o.emp)}</small></td><td>${dth(o.fim || o.criada)}</td><td class="r">${brl(o.valor)}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  }
+  document.getElementById('p-problemas').innerHTML = h;
+}
+
+function renderAguardando() {
+  const L = listas();
+  const porAg = {};
+  L.aguardando.forEach(s => (porAg[s.ag] = porAg[s.ag] || []).push(s));
+  let h = `<div class="grupo"><h2>Fechados pela Localiza, esperando nossa nota</h2><small>É a lista da tela "Envio de Notas Centralizadas" do portal. Dá para emitir a NF de cada agência com esses totais.</small></div>`;
+  h += Object.entries(porAg).map(([ag, arr]) => `
+    <div class="cartao" style="--sc:var(--blue); margin-bottom:14px">
+      <div class="item-topo" style="margin-bottom:8px"><div class="t"><b>${esc(AG[ag] || ag)}</b><span>${arr.length} carros · ${dt(arr[arr.length - 1].abertura)} a ${dt(arr[0].abertura)}</span></div><span class="dias">${brl(soma(arr, s => s.valor))}</span></div>
+      <div class="tabela-wrap"><table><thead><tr><th>Placa</th><th>SL</th><th>Abertura</th><th>Ordem</th><th class="r">Valor</th></tr></thead><tbody>
+      ${arr.map(s => `<tr><td><span class="mini">${esc(s.placa)}</span></td><td>${esc(s.sl)}</td><td>${dt(s.abertura)}</td><td>#${s.ordem.n} <small>${esc(s.ordem.emp)}</small></td><td class="r">${brl(s.valor)}</td></tr>`).join('')}
+      </tbody></table></div>
+    </div>`).join('') || '<div class="cartao vazio">Nenhum carro esperando nota</div>';
+  document.getElementById('p-aguardando').innerHTML = h;
+}
+
+function renderNotas() {
+  const L = listas();
+  const porNota = {};
+  [...L.fechados, ...L.difValor.filter(x => x.nota)].forEach(s => (porNota[s.nota] = porNota[s.nota] || []).push(s));
+  let h = `<div class="grupo"><h2>Notas enviadas</h2><small>Clique na nota para ver as placas. O valor recebido vem do portal (com o desconto da antecipação, quando tem).</small></div>`;
+  const linhas = D.notas.filter(n => !emp || (porNota[n.nota] || []).length);
+  if (!linhas.length) { document.getElementById('p-notas').innerHTML = h + '<div class="cartao vazio">Nenhuma nota no período</div>'; return; }
+  h += `<div class="cartao" style="--sc:var(--green)"><div class="tabela-wrap"><table><thead><tr><th>NF</th><th>Agência</th><th>Emissão</th><th class="r">Placas</th><th class="r">Valor</th><th class="r">Recebido</th><th>Status</th></tr></thead><tbody>`;
+  linhas.forEach(n => {
+    const itens = porNota[n.nota] || [];
+    const pago = /pago/i.test(n.status || '');
+    h += `<tr class="nota" data-nota="${esc(n.nota)}"><td><b>${esc(n.nota)}</b></td><td>${esc(n.agencia)}</td><td>${dt(n.emissao)}</td><td class="r">${n.placas}</td><td class="r">${brl(n.valor)}</td><td class="r">${n.recebido != null ? brl(n.recebido) : '—'}</td><td><span class="st ${pago ? 'pago' : ''}">${esc(n.status || '—')}${n.pago ? ' ' + dt(n.pago) : ''}</span></td></tr>`;
+    if (notaAberta === n.nota) {
+      h += itens.map(s => `<tr class="nota-itens"><td></td><td colspan="2"><span class="mini">${esc(s.placa)}</span> SL ${esc(s.sl)}</td><td colspan="2">#${s.ordem.n} ${esc(s.ordem.emp)}</td><td class="r">${brl(s.valor)}</td>${Math.abs(s.valor - s.ordem.valor) < 0.01 ? '<td class="ok">✓ bate</td>' : '<td class="ruim">ordem ' + brl(s.ordem.valor) + '</td>'}</tr>`).join('');
+      const fora = n.placas - itens.length;
+      if (fora > 0 && !emp) h += `<tr class="nota-itens"><td></td><td colspan="6"><small>${fora} placa(s) desta nota ${fora === 1 ? 'é' : 'são'} de antes do início da conferência (${dt(D.inicioCobertura)}) ou sem ordem — veja "Precisa de atenção".</small></td></tr>`;
+    }
+  });
+  h += `</tbody></table></div></div>`;
+  document.getElementById('p-notas').innerHTML = h;
+}
+
+function renderZap() {
+  const abertos = x => x.filter(i => !res(i.k));
+  const nf = abertos(D.naoFechou.map(o => ({ ...o, k: kOrdem(o) })));
+  const so = abertos(D.semOrdem.map(s => ({ ...s, k: kSl(s) })));
+  const dv = abertos(D.difValor.map(s => ({ ...s, k: kValor(s) })));
+  let m = `🔎 *Conferência Localiza*\n`;
+  if (nf.length) m += `\n⏳ *Lavados que a Localiza não fechou* (${nf.length})\n` + nf.map(o => `• ${o.placa} · #${o.n} ${o.emp} · há ${diasDesde(o.fim || o.criada)} dias · ${brl(o.valor)}`).join('\n') + '\n';
+  if (so.length) m += `\n⚠️ *Localiza fechou, sem ordem no sistema* (${so.length})\n` + so.map(s => `• ${s.placa} · SL ${s.sl} · ${dt(s.abertura)} · ${brl(s.valor)}`).join('\n') + '\n';
+  if (dv.length) m += `\n💲 *Valor diferente* (${dv.length})\n` + dv.map(s => `• ${s.placa} · Localiza ${brl(s.valor)} × ordem #${s.ordem.n} ${brl(s.ordem.valor)}`).join('\n') + '\n';
+  m += `\nPendências em aberto: *${nf.length + so.length + dv.length}*`;
+  document.getElementById('p-zap').innerHTML = `<div class="grupo"><h2>Aviso que os admins recebem</h2><small>Depois de cada conferência, a Lina avisa os admins do bot só do que é <b>novo</b>: pendência que apareceu e nota que a Localiza pagou. O que já foi avisado não repete. Dá para desligar por admin em Configurações › WhatsApp › Notificações ("Conferência Localiza").</small></div>
+    <p style="font-size:12px;margin:0 0 8px">Como ficaria um aviso com as pendências abertas de agora:</p>
+    <div class="zap">${esc(m)}</div>`;
+}
+
+function trocarAba(a) {
+  aba = a;
+  document.querySelectorAll('.aba').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
+  document.querySelectorAll('.painel').forEach(p => p.hidden = p.id !== 'p-' + a);
+}
+
+async function carregar() {
+  const r = await window.fetchApi('/conferencia-localiza');
+  D = r.data; EMP_ATUAL = r.empresaAtual;
+  if (emp && !D.empresas.some(e => e.id === emp)) emp = '';
+  render();
+}
+
+async function resolver(motivo) {
+  try {
+    await window.fetchApi('/conferencia-localiza/resolver', { method: 'POST', body: JSON.stringify({ chave: chaveResolver, motivo }) });
+    Folha.fechar('folhaResolver');
+    toast('Marcado como resolvido');
+    await carregar();
+  } catch (e) { toast(e.message || e.error || 'Não foi possível resolver'); }
+}
+
+document.addEventListener('click', async e => {
+  const t = e.target;
+  const ab = t.closest('.aba'); if (ab) return trocarAba(ab.dataset.aba);
+  const f = t.closest('.filtro'); if (f) { emp = f.dataset.emp; return render(); }
+  const k = t.closest('.kpi');
+  if (k) {
+    const id = k.dataset.k;
+    trocarAba(id === 'aguardando' ? 'aguardando' : id === 'fechados' ? 'notas' : 'problemas');
+    const alvo = document.getElementById('g-' + id); if (alvo) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  const n = t.closest('[data-nota]'); if (n) { notaAberta = notaAberta === n.dataset.nota ? null : n.dataset.nota; return renderNotas(); }
+  const rs = t.closest('[data-resolver]');
+  if (rs) {
+    chaveResolver = rs.dataset.resolver;
+    document.getElementById('resolverSub').textContent = rs.dataset.rot || '';
+    document.getElementById('motivos').innerHTML = MOTIVOS.map(([v, r]) => `<button class="btn" data-motivo="${esc(v)}">${esc(r)}</button>`).join('');
+    return Folha.abrir('folhaResolver');
+  }
+  const mo = t.closest('[data-motivo]'); if (mo) return resolver(mo.dataset.motivo);
+  const dz = t.closest('[data-desfazer]');
+  if (dz) {
+    try { await window.fetchApi('/conferencia-localiza/desfazer', { method: 'POST', body: JSON.stringify({ chave: dz.dataset.desfazer }) }); await carregar(); }
+    catch (err) { toast('Não foi possível desfazer'); }
+  }
+});
+
+document.getElementById('btnSync').addEventListener('click', async () => {
+  const b = document.getElementById('btnSync');
+  b.disabled = true;
+  try {
+    await window.fetchApi('/conferencia-localiza/conferir', { method: 'POST' });
+    toast('Pedido enviado. O robô entra no portal em até 1 minuto.');
+    const antes = D?.ultimaSync, antesTent = D?.ultimaTentativa;
+    await carregar();
+    // Acompanha até o robô terminar (o login pode esperar o código do e-mail)
+    for (let i = 0; i < 24; i++) {
+      await new Promise(r => setTimeout(r, 15000));
+      await carregar();
+      if (D.ultimaSync !== antes) { toast('Conferência atualizada'); break; }
+      if (D.ultimaTentativa !== antesTent && D.ultimoErro && !D.pedirSyncEm) { toast('O robô não conseguiu ler o portal'); break; }
+    }
+  } catch (e) { toast(e.message || 'Não foi possível pedir a conferência'); }
+  finally { b.disabled = false; }
+});
+
+(async () => {
+  if (!localStorage.getItem('token')) { window.location.href = '/login.html'; return; }
+  try { await carregar(); }
+  catch (e) {
+    document.getElementById('corpo').innerHTML = `<div class="cartao vazio" style="margin-top:16px">${e && (e.status === 403 || /permiss/i.test(e.message || e.error || '')) ? 'Você não tem acesso à conferência (precisa da permissão de financeiro).' : 'Não foi possível carregar a conferência.'}</div>`;
+  }
+})();
+</script>
+<script src="/funcionario/decola-base.js"></script>
+</body>
+</html>

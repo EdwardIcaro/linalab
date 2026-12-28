@@ -33,6 +33,7 @@ const LABELS: Record<string, { emoji: string; titulo: string }> = {
   ERRO_USUARIO:  { emoji: '⚠️', titulo: 'Erro ao processar mensagem' },
   ERRO_DB:       { emoji: '🗄️', titulo: 'Erro de banco de dados' },
   TOOL_FALHA:    { emoji: '🤷', titulo: 'Lina não conseguiu responder' },
+  LOCALIZA_ROBO: { emoji: '🔎', titulo: 'Robô da Conferência Localiza' },
 };
 
 function labelDe(tipo: string) {

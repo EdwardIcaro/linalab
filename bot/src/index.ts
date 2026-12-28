@@ -27,6 +27,7 @@ import {
 } from './services/baileyService';
 
 import { processarFilaEnvios, limparEnviosAntigos } from './services/filaEnvioService';
+import { iniciarAgendaConferenciaLocaliza } from './services/localizaRobo';
 import { limparLogAntigo } from './services/mensagemLog';
 import { carregarEstados } from './services/conversaMemoria';
 
@@ -325,6 +326,7 @@ async function startBot() {
     scheduleRelatorioFinanceiroMensal();
     iniciarControleLocal(); // mesmo controle direto na rede de casa (:8765)
     iniciarRelayTv(); // link do controle da TV (canal de saída com o backend, sem ngrok)
+    iniciarAgendaConferenciaLocaliza(); // robô do portal da Localiza (7h, 12h, 17h + "Conferir agora")
 
     // Restaurar sessão WhatsApp salva no banco
     console.log('🔄 Restaurando sessão WhatsApp...');

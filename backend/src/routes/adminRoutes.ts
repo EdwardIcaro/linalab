@@ -27,6 +27,7 @@ import {
   definirSistemaEmpresa,
   estenderAssinatura,
 } from '../controllers/ownerContasController';
+import { obterNovidades, enviarNovidade } from '../controllers/novidadesController';
 
 const router: Router = Router();
 
@@ -73,6 +74,10 @@ router.delete('/whatsapp-telefone', removerTelefoneAdmin);
 // Aprovação/rejeição de reset de senha
 // Log de mensagens enviadas pelo bot (Lina + WhatsApp das empresas)
 router.get('/mensagens', listarMensagens);
+
+// Novidades: texto pronto de função nova → cargos/pessoas escolhidos (fila do bot)
+router.get('/novidades', obterNovidades);
+router.post('/novidades/enviar', enviarNovidade);
 
 router.get('/resetar-senha/tentativas', listarTentativasReset);
 router.post('/resetar-senha/aprovar', aprovarReset);

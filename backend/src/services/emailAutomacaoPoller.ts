@@ -10,6 +10,7 @@ import { enriquecer, empresasIrmas } from './emailEnriquecimento';
 import { subscriptionService } from './subscriptionService';
 import { modeloPorId } from './emailModelos';
 import { alimentarFila } from './solicitacaoFilaService';
+import { guardarCodigoPortal } from './localizaConferenciaService';
 
 /**
  * Leitura das caixas de email dos clientes (automação de email).
@@ -112,6 +113,12 @@ async function processarConta(conta: {
 
           const lido = extrair(extracao, msg);
           if (!lido) continue;
+
+          // Código do portal da Localiza: o robô da conferência usa no login
+          if (regra.modeloId === 'localiza-codigo-portal' && lido.valores.valor) {
+            await guardarCodigoPortal(conta.empresaId, lido.valores.valor).catch(e =>
+              console.error(`[EmailAutomacao] Regra ${regra.id}: erro ao guardar código:`, e instanceof Error ? e.message : e));
+          }
 
           // Fila do portal ANTES do WhatsApp: entra mesmo se a regra não tiver destinatário
           if (regra.fila) {

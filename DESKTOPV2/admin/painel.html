@@ -224,6 +224,25 @@ a.btn { text-decoration: none; color: inherit; }
 .canal { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 2px 8px; border-radius: 6px; background: var(--acento-suave); color: var(--acento-forte); }
 .canal.emp { background: var(--superficie-2); color: var(--texto-2); border: 1px solid var(--linha); }
 .mais { display: flex; justify-content: center; margin-top: 14px; }
+
+/* Novidades (aviso de função nova pelo WhatsApp da Lina) */
+.nov-modelos { display: grid; gap: 8px; margin-bottom: 14px; }
+.nov-modelo { text-align: left; border: 1px solid var(--linha); background: var(--superficie); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; cursor: pointer; }
+.nov-modelo b { font-size: 14px; color: var(--texto); }
+.nov-modelo small { color: var(--texto-3); font-size: 12px; }
+.nov-modelo[aria-pressed="true"] { border-color: var(--acento); background: var(--acento-suave); }
+.nov-texto { width: 100%; min-height: 190px; resize: vertical; border: 1px solid var(--linha); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 14px; line-height: 1.45; background: var(--superficie); color: var(--texto); }
+.nov-previa { background: #e7fbe9; color: #10331a; border-radius: 12px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; font-size: 13.5px; border: 1px solid #b9e8c1; }
+.nov-pessoas { display: grid; gap: 2px; max-height: 420px; overflow: auto; border: 1px solid var(--linha); border-radius: 10px; padding: 4px; }
+.nov-emp { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--texto-3); padding: 10px 8px 4px; display: flex; justify-content: space-between; align-items: center; }
+.nov-emp button { font-size: 11px; text-transform: none; letter-spacing: 0; }
+.nov-pessoa { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.nov-pessoa:hover { background: var(--superficie-2); }
+.nov-pessoa input { width: 17px; height: 17px; accent-color: var(--acento-forte); flex: none; }
+.nov-pessoa .q { flex: 1; min-width: 0; display: grid; }
+.nov-pessoa .q b { font-size: 14px; font-weight: 600; color: var(--texto); }
+.nov-pessoa .q small { font-size: 12px; color: var(--texto-3); }
+.nov-rodape { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -248,6 +267,7 @@ const ICONES = {
   seguranca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>',
   mensagens: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5A8 8 0 1 1 21 12Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg>',
   sistema: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>',
+  novidades: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1Z"/><path d="M16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/></svg>',
 };
 const SECOES = [
   { id: 'geral', nome: 'Visão geral', curto: 'Geral' },
@@ -256,6 +276,7 @@ const SECOES = [
   { id: 'ofertas', nome: 'Planos e convites', curto: 'Planos' },
   { id: 'seguranca', nome: 'Segurança', curto: 'Segurança' },
   { id: 'mensagens', nome: 'Mensagens', curto: 'Msgs' },
+  { id: 'novidades', nome: 'Novidades', curto: 'Novid.' },
   { id: 'sistema', nome: 'Sistema', curto: 'Sistema' },
 ];
 const SISTEMAS = {
@@ -676,6 +697,7 @@ const TIPOS_MSG = {
   novaOrdem: 'Nova ordem', ordemFinalizada: 'Ordem finalizada', ordemCancelada: 'Ordem cancelada', ordemEditada: 'Ordem editada',
   clienteVip: 'Cliente VIP', saidaRegistrada: 'Saída de caixa', comissaoFechada: 'Comissão fechada', fechamentoCaixa: 'Fechamento de caixa',
   resumoDiario: 'Resumo diário', resumoSemanal: 'Resumo semanal', reportAvaria: 'Avaria', caixaAberto: 'Caixa aberto', ordensParadas: 'Ordens paradas',
+  CONFERENCIA_LOCALIZA: 'Conferência Localiza', NOVIDADE: 'Novidade',
 };
 const nomeTipo = t => TIPOS_MSG[t] || String(t || 'Aviso').replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
 const STATUS_MSG = {
@@ -766,7 +788,137 @@ document.addEventListener('click', e => {
   if (b) b.classList.toggle('aberta');
 });
 
-const VIEWS = { geral: viewGeral, contas: viewContas, assinaturas: viewAssinaturas, ofertas: viewOfertas, seguranca: viewSeguranca, mensagens: viewMensagens, sistema: viewSistema };
+// ---------- Novidades (aviso de função nova pelo WhatsApp da Lina) ----------
+estado.nov = { dados: null, sel: new Set(), cargo: '', empresa: '', q: '', modelo: '', titulo: '', texto: '', enviando: false };
+const chaveNov = d => `${d.tipo}:${d.id}`;
+
+async function viewNovidades() {
+  $('#conteudo').innerHTML = topo('Novidades', 'Avise pelo WhatsApp da Lina quando sair uma função nova. Escolha o texto, marque quem recebe e envie.') + '<div id="novCorpo"><div class="estado">Carregando…</div></div>';
+  try {
+    estado.nov.dados = await api('/admin/novidades');
+    const n = estado.nov;
+    if (!n.modelo && n.dados.modelos[0]) usarModelo(n.dados.modelos[0].id, false);
+    renderNovidades();
+  } catch (err) { $('#novCorpo').innerHTML = `<div class="painel">${esc(err.message)}</div>`; }
+}
+
+function usarModelo(id, render = true) {
+  const n = estado.nov, m = n.dados.modelos.find(x => x.id === id);
+  if (!m) return;
+  n.modelo = id; n.titulo = m.titulo; n.texto = m.texto;
+  // Sugestão de quem recebe: os cargos que o modelo indica
+  n.sel = new Set(n.dados.destinatarios.filter(d => m.sugeridoPara.includes(d.cargo)).map(chaveNov));
+  if (render) renderNovidades();
+}
+
+function pessoasVisiveis() {
+  const n = estado.nov, q = n.q.trim().toLowerCase();
+  return n.dados.destinatarios.filter(d => (!n.cargo || d.cargo === n.cargo) && (!n.empresa || d.empresa === n.empresa)
+    && (!q || `${d.nome} ${d.empresa} ${d.cargoNome} ${d.telefone}`.toLowerCase().includes(q)));
+}
+
+function numerosSelecionados() {
+  const n = estado.nov;
+  return new Set(n.dados.destinatarios.filter(d => n.sel.has(chaveNov(d))).map(d => d.telefone || chaveNov(d))).size;
+}
+
+function renderNovidades() {
+  const n = estado.nov, D = n.dados;
+  const empresas = [...new Set(D.destinatarios.map(d => d.empresa))].sort();
+  const vis = pessoasVisiveis();
+  const porEmp = {};
+  vis.forEach(d => (porEmp[d.empresa] = porEmp[d.empresa] || []).push(d));
+  const chipC = (v, r) => `<button class="chip" data-nov-cargo="${v}" aria-pressed="${n.cargo === v}">${r}</button>`;
+  $('#novCorpo').innerHTML = `<div class="grade g-2">
+    <section class="painel">
+      <h2>1. O texto</h2>
+      <div class="nov-modelos">${D.modelos.map(m => `<button class="nov-modelo" data-nov-modelo="${esc(m.id)}" aria-pressed="${n.modelo === m.id}"><b>${esc(m.titulo)}</b><small>Função nova de ${dataBR(m.data + 'T12:00:00')} · sugerido para ${m.sugeridoPara.map(c => D.cargos[c]).join(', ')}</small></button>`).join('')}
+        <button class="nov-modelo" data-nov-modelo="" aria-pressed="${n.modelo === ''}"><b>Escrever do zero</b><small>Texto livre</small></button></div>
+      <div class="campo"><label for="novTitulo">Título (só para o histórico)</label><input id="novTitulo" value="${esc(n.titulo)}" maxlength="120"></div>
+      <div class="campo" style="margin-top:10px"><label for="novTexto">Mensagem <small id="novConta" style="font-weight:400;color:var(--texto-3)"></small></label>
+        <textarea class="nov-texto" id="novTexto" maxlength="3000">${esc(n.texto)}</textarea></div>
+      <h2 style="margin-top:16px">Como chega no WhatsApp</h2>
+      <div class="nov-previa" id="novPrevia"></div>
+    </section>
+    <section class="painel">
+      <h2>2. Quem recebe</h2>
+      <div class="barra-filtros">${chipC('', 'Todos')}${Object.entries(D.cargos).map(([k, r]) => chipC(k, r)).join('')}</div>
+      <div class="barra-filtros">
+        <select class="filtro-sel" id="novEmpresa"><option value="">Todas as empresas</option>${empresas.map(e => `<option ${n.empresa === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+        <label class="busca"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg><input id="novBusca" placeholder="Buscar nome ou número" value="${esc(n.q)}"></label>
+      </div>
+      <div class="acoes" style="margin-bottom:8px"><button class="btn btn-sm" data-nov-marcar="todos">Marcar os ${vis.length} da lista</button><button class="btn btn-sm" data-nov-marcar="nenhum">Desmarcar os da lista</button></div>
+      <div class="nov-pessoas">${Object.keys(porEmp).length ? Object.entries(porEmp).map(([e, arr]) => `<div class="nov-emp">${esc(e)} · ${arr.length}</div>` + arr.map(d => `
+        <label class="nov-pessoa"><input type="checkbox" data-nov-pessoa="${esc(chaveNov(d))}" ${n.sel.has(chaveNov(d)) ? 'checked' : ''}>
+          <span class="q"><b>${esc(d.nome)}</b><small>${esc(d.cargoNome)}${d.cargoNome !== D.cargos[d.cargo] ? ' · ' + esc(D.cargos[d.cargo]) : ''} · ${/^55\d{10,11}$/.test(d.telefone) ? esc(fmtNumero(d.telefone)) : 'pareado pelo WhatsApp'}</small></span></label>`).join('')).join('')
+        : '<div class="estado" style="padding:20px">Ninguém com esse filtro.</div>'}</div>
+      <div class="nov-rodape" id="novRodape">${rodapeNov()}</div>
+    </section>
+  </div>
+  <section class="painel" style="margin-top:16px"><h2>Já enviadas</h2>
+    ${D.historico.length ? D.historico.map(h => `<div class="item-linha"><div><b>${esc(h.titulo || 'Sem título')}</b><small>${dataHora(h.createdAt)} · ${h.destinatarios} número${h.destinatarios === 1 ? '' : 's'}${h.filtro?.cargos ? ' · ' + h.filtro.cargos.map(c => D.cargos[c] || c).join(', ') : ''}</small></div></div>`).join('') : '<p class="sub" style="margin:0">Nenhuma novidade enviada ainda.</p>'}
+  </section>`;
+  atualizarPrevia();
+}
+
+function rodapeNov() {
+  const n = estado.nov, nSel = numerosSelecionados();
+  return `<span class="sub" style="margin:0"><b>${nSel}</b> número${nSel === 1 ? '' : 's'} marcado${nSel === 1 ? '' : 's'} (o mesmo número só recebe uma vez)</span>
+    <button class="btn btn-pri" data-nov-enviar ${!nSel || n.enviando ? 'disabled' : ''}>${n.enviando ? 'Enviando…' : `Enviar para ${nSel}`}</button>`;
+}
+
+function atualizarPrevia() {
+  const t = estado.nov.texto;
+  // WhatsApp: *negrito* e _itálico_
+  $('#novPrevia').innerHTML = esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g, '$1<i>$2</i>') || '<span style="opacity:.6">(vazio)</span>';
+  $('#novConta').textContent = `${t.length}/3000`;
+}
+
+document.addEventListener('input', e => {
+  if (estado.secao !== 'novidades') return;
+  const n = estado.nov;
+  if (e.target.id === 'novTexto') { n.texto = e.target.value; atualizarPrevia(); }
+  if (e.target.id === 'novTitulo') n.titulo = e.target.value;
+  if (e.target.id === 'novBusca') {
+    n.q = e.target.value;
+    clearTimeout(n.tBusca);
+    n.tBusca = setTimeout(() => { renderNovidades(); const b = $('#novBusca'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }, 250);
+  }
+});
+document.addEventListener('change', e => {
+  if (estado.secao !== 'novidades') return;
+  const n = estado.nov;
+  if (e.target.id === 'novEmpresa') { n.empresa = e.target.value; return renderNovidades(); }
+  const p = e.target.closest('[data-nov-pessoa]');
+  if (p) { p.checked ? n.sel.add(p.dataset.novPessoa) : n.sel.delete(p.dataset.novPessoa); $('#novRodape').innerHTML = rodapeNov(); }
+});
+document.addEventListener('click', async e => {
+  if (estado.secao !== 'novidades') return;
+  const n = estado.nov, t = e.target;
+  const md = t.closest('[data-nov-modelo]');
+  if (md) {
+    if (md.dataset.novModelo) return usarModelo(md.dataset.novModelo);
+    n.modelo = ''; n.titulo = ''; n.texto = ''; return renderNovidades();
+  }
+  const c = t.closest('[data-nov-cargo]'); if (c) { n.cargo = c.dataset.novCargo; return renderNovidades(); }
+  const mk = t.closest('[data-nov-marcar]');
+  if (mk) { pessoasVisiveis().forEach(d => mk.dataset.novMarcar === 'todos' ? n.sel.add(chaveNov(d)) : n.sel.delete(chaveNov(d))); return renderNovidades(); }
+  if (t.closest('[data-nov-enviar]')) {
+    const total = numerosSelecionados();
+    if (n.texto.trim().length < 10) return toast('Escreva a mensagem antes de enviar.');
+    if (!confirm(`Enviar esta novidade pelo WhatsApp da Lina para ${total} número${total === 1 ? '' : 's'}?\n\nNão dá para desfazer depois de enviada.`)) return;
+    n.enviando = true; renderNovidades();
+    try {
+      const destinos = n.dados.destinatarios.filter(d => n.sel.has(chaveNov(d))).map(d => ({ tipo: d.tipo, id: d.id }));
+      const r = await api('/admin/novidades/enviar', { method: 'POST', body: JSON.stringify({ titulo: n.titulo, texto: n.texto, destinos }) });
+      toast(`Novidade na fila: ${r.enviados} número${r.enviados === 1 ? '' : 's'}. A Lina envia em poucos minutos.`, 5000);
+      n.dados = await api('/admin/novidades');
+    } catch (err) { toast(err.message, 5000); }
+    finally { n.enviando = false; renderNovidades(); }
+  }
+});
+
+const VIEWS = { geral: viewGeral, contas: viewContas, assinaturas: viewAssinaturas, ofertas: viewOfertas, seguranca: viewSeguranca, mensagens: viewMensagens, novidades: viewNovidades, sistema: viewSistema };
 
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-sec],[data-abrir],[data-fechar],[data-aba],[data-acao],[data-filtro]');

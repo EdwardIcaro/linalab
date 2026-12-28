@@ -75,7 +75,7 @@ async function processarLote(): Promise<void> {
     }
     try {
       if (daEmpresa) await sendEmpresaMessage(envio.empresaId, envio.destino, envio.texto, envio.origem);
-      else await sendMessage(envio.destino, envio.texto, { empresaId: envio.empresaId, tipo: 'EMAIL_AUTOMACAO' });
+      else await sendMessage(envio.destino, envio.texto, { empresaId: envio.empresaId, tipo: envio.origem || 'EMAIL_AUTOMACAO' });
       // Texto é zerado depois do envio: a fila não guarda código de acesso à toa
       await (prisma as any).whatsappEnvio.update({
         where: { id: envio.id },

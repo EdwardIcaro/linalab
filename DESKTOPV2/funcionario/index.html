@@ -193,6 +193,10 @@
       border: 2px solid var(--ink); border-left: 0; border-bottom: 0; transform: translateY(-50%) rotate(45deg); }
     .atalho-contas.dica .balao { opacity: 1; transform: translate(0, -50%); }
     @media (prefers-reduced-motion: reduce) { .atalho-contas .atalho { animation: none; } }
+    /* atalho da Conferência Localiza: logo acima do de contas; tem número quando há pendência */
+    .atalho-contas.conf { bottom: calc(160px + env(safe-area-inset-bottom, 0px)); }
+    .atalho-contas.conf .atalho { background: var(--lina); color: var(--cream); box-shadow: 3px 3px 0 var(--orange); }
+    .atalho-contas.conf .balao { box-shadow: 3px 3px 0 var(--orange); }
 
     /* ===== janelas do caixa (abrir / fechar / relatório) ===== */
     .caixa-modal-overlay { display: none; position: fixed; inset: 0; background: #0e0f24bb; z-index: 2000; align-items: center; justify-content: center; padding: 16px; }
@@ -393,6 +397,12 @@
     <a class="atalho" href="/funcionario/financeiro.html?aba=contas" title="Contas a pagar" id="contasLink"><i class="fas fa-file-invoice-dollar"></i><span class="badge" id="contasBadge"></span></a>
   </div>
 
+  <!-- Atalho da Conferência Localiza (só com a conferência ligada; número = pendências) -->
+  <div class="atalho-contas conf calmo" id="atalhoConf" hidden>
+    <span class="balao" id="confBalao"></span>
+    <a class="atalho" href="/funcionario/conferencia-localiza.html" title="Conferência Localiza" id="confLink"><i class="fas fa-magnifying-glass-dollar"></i><span class="badge" id="confBadge" hidden></span></a>
+  </div>
+
   <!-- SHEET: Saída / Sangria (via FAB dropup) -->
   <div class="sheet-overlay" id="indexSaidaOverlay" onclick="closeIndexSaidaSheet()"></div>
   <div class="sheet" id="indexSaidaSheet">
@@ -578,7 +588,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       let perms = [];
       try { perms = JSON.parse(localStorage.getItem('permissoes') || '[]'); } catch (e) {}
-      if (perms.includes('ver_financeiro')) montarAtalhoContas();
+      if (perms.includes('ver_financeiro')) { montarAtalhoContas(); montarAtalhoConferencia(); }
       const sl = document.getElementById('slCartao');
       if (sl && window.SolicitacoesLocaliza && perms.includes('gerenciar_ordens')) {
         SolicitacoesLocaliza.montar(sl, { acento: '#2f62e6', aoCriarOrdem: () => { if (typeof loadStats === 'function') loadStats(); } });
@@ -587,6 +597,25 @@
   </script>
   <script src="/funcionario/empresa-switcher.js"></script>
   <script>
+    // Conferência Localiza: atalho fixo enquanto a conferência estiver ligada; treme quando há pendência
+    async function montarAtalhoConferencia() {
+      let r;
+      try { r = await window.fetchApi('/conferencia-localiza/resumo', { semRedirect: true }); } catch { return; }
+      const d = r && r.data;
+      if (!d || !d.ativo) return;
+      const box = document.getElementById('atalhoConf');
+      const n = d.pendencias || 0;
+      const badge = document.getElementById('confBadge');
+      const balao = document.getElementById('confBalao');
+      balao.innerHTML = n ? `<b>${n === 1 ? '1 pendência' : n + ' pendências'}</b><br>na Localiza` : '<b>Localiza</b><br>tudo conferido';
+      document.getElementById('confLink').setAttribute('aria-label', 'Conferência Localiza: ' + balao.textContent);
+      if (n) { badge.textContent = n; badge.hidden = false; box.classList.remove('calmo'); badge.style.background = 'var(--red)'; badge.style.color = 'var(--cream)'; }
+      box.hidden = false;
+      const dica = ms => { box.classList.add('dica'); clearTimeout(dica.t); dica.t = setTimeout(() => box.classList.remove('dica'), ms); };
+      if (n) setTimeout(() => dica(5000), 1600);
+      box.addEventListener('mouseenter', () => dica(3000));
+    }
+
     // Contas a pagar: atalho no canto que treme e mostra um balão (mesmo resumo do cartão antigo)
     async function montarAtalhoContas() {
       let r;
@@ -675,6 +704,15 @@
         color: 'ic-indigo',
         bg: 'var(--paper)', fg: '',
         href: '/funcionario/servicos.html'
+      },
+      {
+        permission: 'ver_financeiro',
+        label: 'Conferência',
+        sub: 'Localiza × portal',
+        icon: 'fa-magnifying-glass-dollar',
+        color: 'ic-blue',
+        bg: 'var(--lina)', fg: 'var(--cream)',
+        href: '/funcionario/conferencia-localiza.html'
       },
       {
         permission: 'ver_data_point_equipe',

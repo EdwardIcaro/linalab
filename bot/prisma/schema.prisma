@@ -1900,3 +1900,90 @@ model OrdemVistoriaFoto {
   @@index([ordemId])
   @@map("ordens_vistoria_fotos")
 }
+
+// ── Conferência Localiza (28/12/2026) ─────────────────────────────────────────
+// O robô do PC (junto do bot) entra no Portal de Fornecedores da Localiza e grava aqui
+// o que viu; o backend cruza com as ordens e avisa os admins. Escopo = DONO (usuarioId),
+// porque um login do portal cobre todas as empresas dele.
+
+/// SL (solicitação) que a Localiza FECHOU: esperando nossa nota (centralizacaoId null) ou já numa nota
+model LocalizaPortalSl {
+  id              String   @id @default(cuid())
+  usuarioId       String
+  codigoSl        String
+  placa           String
+  abertura        DateTime
+  agencia         String
+  valor           Float
+  tipo            Int?
+  situacao        String?
+  centralizacaoId String?
+  nota            String?
+  vistoEm         DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@unique([usuarioId, codigoSl])
+  @@index([usuarioId, abertura])
+  @@map("localiza_portal_sls")
+}
+
+/// Nota fiscal enviada no portal (centralizada), com status de pagamento
+model LocalizaPortalNota {
+  id              String    @id @default(cuid())
+  usuarioId       String
+  centralizacaoId String
+  nota            String
+  emissao         DateTime?
+  vencimento      DateTime?
+  placas          Int       @default(0)
+  valor           Float     @default(0)
+  recebido        Float?
+  pagoEm          DateTime?
+  status          String?
+  cnpjFaturamento String?
+  vistoEm         DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+
+  @@unique([usuarioId, centralizacaoId])
+  @@map("localiza_portal_notas")
+}
+
+/// Estado da conferência por dono: última leitura do portal, pedido de "conferir agora", avisos já mandados
+model LocalizaConferencia {
+  usuarioId       String    @id
+  inicioCobertura DateTime?
+  ultimaSync      DateTime?
+  ultimaTentativa DateTime?
+  ultimoErro      String?
+  pedirSyncEm     DateTime?
+  avisadoAte      DateTime?
+  avisados        Json?
+  updatedAt       DateTime  @updatedAt
+
+  @@map("localiza_conferencia")
+}
+
+/// Pendência marcada como resolvida na tela (retrabalho, já cobrado, duplicada, ignorar)
+model LocalizaConferenciaResolucao {
+  id        String   @id @default(cuid())
+  usuarioId String
+  chave     String
+  motivo    String
+  porNome   String?
+  createdAt DateTime @default(now())
+
+  @@unique([usuarioId, chave])
+  @@map("localiza_conferencia_resolucoes")
+}
+
+/// Código de acesso do portal lido do e-mail (automação do backend) — o robô usa no login
+model LocalizaPortalCodigo {
+  id         String    @id @default(cuid())
+  usuarioId  String
+  codigo     String
+  recebidoEm DateTime  @default(now())
+  usadoEm    DateTime?
+
+  @@index([usuarioId, recebidoEm])
+  @@map("localiza_portal_codigos")
+}

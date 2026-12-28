@@ -191,6 +191,7 @@ const NOTIF_MENU_ITEMS = [
   { key: 'comissaoFechada',   label: '💰 Comissão fechada' },
   { key: 'clienteVip',        label: '🏆 Cliente VIP chegou' },
   { key: 'reportAvaria',      label: '📸 Report de avaria' },
+  { key: 'conferenciaLocaliza', label: '🔎 Conferência Localiza' },
 ];
 
 // Defaults do sistema (espelha o backend whatsappNotificationService.ts)
@@ -206,6 +207,7 @@ const NOTIF_SISTEMA_DEFAULTS: Record<string, boolean> = {
   comissaoFechada:    false,
   clienteVip:         true,
   reportAvaria:       true,
+  conferenciaLocaliza: true,
 };
 
 async function buildNotifMenuText(jid: string, empresaId: string): Promise<string> {

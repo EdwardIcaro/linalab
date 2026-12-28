@@ -46,6 +46,8 @@ import hubRoutes from './routes/hub';
 import dataPointRoutes from './routes/dataPoint';
 import linaCenterRoutes from './routes/linaCenter';
 import contasPagarRoutes from './routes/contasPagar';
+import localizaConferenciaRoutes from './routes/localizaConferencia';
+import { cronAvisoConferencia } from './services/localizaConferenciaService';
 import { cronLembreteContasPagar } from './services/contasPagarService';
 import emailRegraRoutes from './routes/emailRegra';
 import emailAutomacaoRoutes from './routes/emailAutomacao';
@@ -207,6 +209,7 @@ app.use('/api/tipos-veiculo', authMiddleware, tipoVeiculoRoutes); // Usa middlew
 app.use('/api/notificacoes', authMiddleware, notificacaoRoutes); // Usa middleware de empresa
 app.use('/api/roles', authMiddleware, roleRoutes); // Usa middleware de empresa
 app.use('/api/gorjeta', authMiddleware, gorjetaRoutes); // Gorjetas de lavadores
+app.use('/api/conferencia-localiza', authMiddleware, localizaConferenciaRoutes); // Conferência com o portal da Localiza
 app.use('/api/hub/solicitacoes', userAuthMiddleware, apenasDono, solicitacoesHubRoutes); // fila Localiza — config da conta (só o dono)
 app.use('/api/hub', userAuthMiddleware, hubRoutes);
 app.use('/api/subaccount', userAuthMiddleware, subaccountRoutes);
@@ -306,6 +309,9 @@ cron.schedule('0 21 * * *', () => {
 cron.schedule('0 8-21 * * *', () => { cronResumoFrotaPendente(); }, { timezone: "America/Sao_Paulo" });
 // Acompanhamento do veículo: aviso de pronto + descarta link de ordem encerrada
 cron.schedule('* * * * *', () => { cronAcompanhamento(); }, { timezone: "America/Sao_Paulo" });
+
+// Conferência Localiza: depois de cada leitura do portal (robô do PC), avisa o que mudou
+cron.schedule('*/5 * * * *', () => { cronAvisoConferencia(); }, { timezone: "America/Sao_Paulo" });
 
 // WhatsApp: Ordens paradas há 1h+ (a cada 2 horas)
 cron.schedule('0 */2 * * *', () => {

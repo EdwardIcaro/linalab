@@ -46,7 +46,8 @@ type NotifKey =
   | 'clienteVip'
   | 'fechamentoCaixa'
   | 'pontoPendente'
-  | 'bancoHorasVencendo';
+  | 'bancoHorasVencendo'
+  | 'conferenciaLocaliza';
 
 interface NotifPrefs extends Record<NotifKey, boolean> {
   ordemParadaHoras: number;
@@ -68,6 +69,7 @@ const DEFAULTS: NotifPrefs = {
   fechamentoCaixa:    true,
   pontoPendente:      true,
   bancoHorasVencendo: true,
+  conferenciaLocaliza: true,
 };
 
 // Tolera dados antigos onde notificationPreferences foi salvo como string JSON
