@@ -25,7 +25,9 @@ export const CNPJ_AGENCIA: Record<string, string> = { '16670085014458': 'Aeropor
 
 export interface OrdemConf {
   id: string; n: number; empresaId: string; emp: string; placa: string; status: string;
-  valor: number; criada: Date; fim: Date | null;
+  valor: number; criada: Date; fim: Date | null; modelo: string | null;
+  /** Como a ordem entrou: pela fila de solicitações (frota) ou lançada à mão. Só nas listas sem SL. */
+  entrada?: { tipo: 'FILA'; numero: string; por: string | null; em: Date | null } | { tipo: 'MANUAL' };
 }
 export interface SlConf {
   sl: string; placa: string; ag: string; abertura: Date; valor: number;
@@ -117,7 +119,7 @@ export async function montarConferencia(usuarioId: string, agora = new Date()): 
     clienteIds.length
       ? prisma.ordemServico.findMany({
           where: { empresaId: { in: empresaIds }, clienteId: { in: clienteIds }, createdAt: { gte: inicio }, status: { not: 'CANCELADO' } },
-          select: { id: true, numeroOrdem: true, status: true, valorTotal: true, createdAt: true, dataFim: true, empresaId: true, veiculo: { select: { placa: true } } },
+          select: { id: true, numeroOrdem: true, status: true, valorTotal: true, createdAt: true, dataFim: true, empresaId: true, veiculo: { select: { placa: true, modelo: true } } },
           orderBy: { createdAt: 'asc' },
         })
       : Promise.resolve([] as any[]),
@@ -138,7 +140,7 @@ export async function montarConferencia(usuarioId: string, agora = new Date()): 
   });
   const ordens: OrdemConf[] = ordensDb.map((o: any) => ({
     id: o.id, n: o.numeroOrdem, empresaId: o.empresaId, emp: nomeEmp.get(o.empresaId) || '', placa: String(o.veiculo?.placa || '').toUpperCase(),
-    status: o.status, valor: o.valorTotal, criada: o.createdAt, fim: o.dataFim,
+    status: o.status, valor: o.valorTotal, criada: o.createdAt, fim: o.dataFim, modelo: o.veiculo?.modelo || null,
   }));
 
   const usada = new Set<string>();
@@ -166,6 +168,19 @@ export async function montarConferencia(usuarioId: string, agora = new Date()): 
     const ref = (o.fim ?? o.criada).getTime();
     if (agora.getTime() - ref < CARENCIA_DIAS * DIA) base.recentes.push(o);
     else base.naoFechou.push(o);
+  }
+  // Origem das ordens sem SL: aceita na fila de solicitações (frota) ou lançada manualmente
+  const semSl = [...base.naoFechou, ...base.recentes];
+  if (semSl.length) {
+    const sols = await prisma.solicitacaoLavagem.findMany({
+      where: { ordemId: { in: semSl.map(o => o.id) } },
+      select: { ordemId: true, numero: true, aceitaPorNome: true, aceitaEm: true },
+    });
+    const porOrdem = new Map(sols.map(s => [s.ordemId as string, s]));
+    for (const o of semSl) {
+      const s = porOrdem.get(o.id);
+      o.entrada = s ? { tipo: 'FILA', numero: s.numero, por: s.aceitaPorNome, em: s.aceitaEm } : { tipo: 'MANUAL' };
+    }
   }
   const porAbertura = (a: SlConf, b: SlConf) => b.abertura.getTime() - a.abertura.getTime();
   base.semOrdem.sort(porAbertura); base.difValor.sort(porAbertura); base.aguardando.sort(porAbertura); base.fechados.sort(porAbertura);
@@ -205,7 +220,7 @@ export function montarAviso(c: Conferencia, novas: Set<string>, notasPagas: Conf
   let m = `🔎 *Conferência Localiza*\n`;
   if (nf.length) {
     m += `\n⏳ *Lavados que a Localiza não fechou* (${nf.length})\n`;
-    m += nf.map(o => `• ${o.placa} · #${o.n} ${o.emp} · há ${diasDesde(o.fim ?? o.criada, c.geradoEm)} dias · ${brl(o.valor)}`).join('\n') + '\n';
+    m += nf.map(o => `• ${o.placa}${o.modelo ? ' ' + o.modelo : ''} · #${o.n} ${o.emp} · ${o.entrada?.tipo === 'FILA' ? 'aceita na fila' : 'lançada manual'} · há ${diasDesde(o.fim ?? o.criada, c.geradoEm)} dias · ${brl(o.valor)}`).join('\n') + '\n';
   }
   if (so.length) {
     m += `\n⚠️ *Localiza fechou, sem ordem no sistema* (${so.length})\n`;

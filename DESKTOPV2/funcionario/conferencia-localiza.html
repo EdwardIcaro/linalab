@@ -52,6 +52,8 @@
 .det { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 12px; }
 .det span { color: var(--muted); display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
 .det b { font-weight: 700; overflow-wrap: anywhere; }
+.det .fraco { color: var(--muted); font-weight: 400; }
+.det small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
 .dica { padding: 7px 10px; border: 2px dashed var(--ink); border-radius: 9px; background: var(--paper); font-size: 12px; }
 .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
 .acoes .btn { padding: 7px 11px; font-size: 12px; box-shadow: 3px 3px 0 var(--ink); text-decoration: none; }
@@ -148,6 +150,14 @@ function botaoOrdem(o, rotulo) {
   if (o.empresaId === EMP_ATUAL) return `<a class="btn" href="/funcionario/ordens.html?id=${encodeURIComponent(o.id)}">${rotulo || 'Abrir ordem'}</a>`;
   return `<span class="outra">Ordem #${o.n} está na <b>${esc(o.emp)}</b> — troque de empresa para abrir</span>`;
 }
+/** Como a ordem entrou no sistema: aceita na fila de solicitações (frota) ou lançada à mão. */
+function entradaTxt(o) {
+  const e = o.entrada;
+  if (!e) return '—';
+  if (e.tipo === 'MANUAL') return 'Lançada manualmente<small>sem solicitação da fila</small>';
+  const quem = [e.por ? 'por ' + esc(e.por) : '', e.em ? dth(e.em) : ''].filter(Boolean).join(' · ');
+  return `Aceita na fila (frota)<small>SL ${esc(e.numero)}${quem ? ' · ' + quem : ''}</small>`;
+}
 function rodapeResolvido(k) {
   const r = res(k);
   return r ? `<div class="tag-res">✓ Resolvido: ${esc(r.motivo)}${r.porNome ? ' · ' + esc(r.porNome) : ''} · ${dt(r.em)} <button data-desfazer="${esc(k)}">desfazer</button></div>` : '';
@@ -214,7 +224,7 @@ function renderProblemas() {
     const dup = [...D.fechados, ...D.aguardando, ...D.difValor].find(x => x.placa === o.placa && x.ordem && x.ordem.empresaId !== o.empresaId);
     return `<div class="cartao item ${res(c) ? 'resolvido' : ''}" style="--sc:var(--red)">
       <div class="item-topo">${placa(o.placa)}<div class="t"><b>Ordem #${o.n} · ${esc(o.emp)}</b><span>${o.fim ? 'Finalizada ' + dth(o.fim) : 'Criada ' + dth(o.criada) + ' · ' + esc(o.status)}</span></div><span class="dias ${d > 7 ? 'alto' : 'med'}">${d} dias</span></div>
-      <div class="det"><div><span>Valor</span><b>${brl(o.valor)}</b></div><div><span>No portal</span><b class="ruim">Não encontrado</b></div></div>
+      <div class="det"><div><span>Valor</span><b>${brl(o.valor)}</b></div><div><span>No portal</span><b class="ruim">Não encontrado</b></div><div><span>Modelo</span><b>${o.modelo ? esc(o.modelo) : '<i class="fraco">não informado</i>'}</b></div><div><span>Entrada</span><b>${entradaTxt(o)}</b></div></div>
       ${dup ? `<div class="dica">⚠️ A mesma placa tem a ordem #${dup.ordem.n} na <b>${esc(dup.ordem.emp)}</b> (${dt(dup.ordem.fim || dup.ordem.criada)}), que a Localiza fechou. Pode ser a mesma lavagem lançada nas duas empresas.</div>` : ''}
       ${rodapeResolvido(c)}
       ${res(c) ? '' : `<div class="acoes">${botaoOrdem(o)}<a class="btn azul" href="${PORTAL_URL}" target="_blank" rel="noopener">Ver no portal</a><button class="btn" data-resolver="${esc(c)}" data-rot="Ordem #${o.n} · ${esc(o.placa)}">Resolver…</button></div>`}</div>`;
@@ -252,7 +262,7 @@ function renderProblemas() {
   if (L.recentes.length) {
     h += `<div class="grupo"><h2>🕐 Lavados recentes</h2><small>Menos de 2 dias: ainda é cedo para cobrar a Localiza. Se passar disso sem fechar, sobem para a lista de cima.</small></div>
       <div class="cartao" style="--sc:var(--blue)"><div class="tabela-wrap"><table><thead><tr><th>Placa</th><th>Ordem</th><th>Lançada</th><th class="r">Valor</th></tr></thead><tbody>
-      ${L.recentes.map(o => `<tr><td><span class="mini">${esc(o.placa)}</span></td><td>#${o.n} <small>${esc(o.emp)}</small></td><td>${dth(o.fim || o.criada)}</td><td class="r">${brl(o.valor)}</td></tr>`).join('')}
+      ${L.recentes.map(o => `<tr><td><span class="mini">${esc(o.placa)}</span>${o.modelo ? ' <small>' + esc(o.modelo) + '</small>' : ''}</td><td>#${o.n} <small>${esc(o.emp)} · ${o.entrada && o.entrada.tipo === 'FILA' ? 'fila' : 'manual'}</small></td><td>${dth(o.fim || o.criada)}</td><td class="r">${brl(o.valor)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
   document.getElementById('p-problemas').innerHTML = h;
@@ -301,7 +311,7 @@ function renderZap() {
   const so = abertos(D.semOrdem.map(s => ({ ...s, k: kSl(s) })));
   const dv = abertos(D.difValor.map(s => ({ ...s, k: kValor(s) })));
   let m = `🔎 *Conferência Localiza*\n`;
-  if (nf.length) m += `\n⏳ *Lavados que a Localiza não fechou* (${nf.length})\n` + nf.map(o => `• ${o.placa} · #${o.n} ${o.emp} · há ${diasDesde(o.fim || o.criada)} dias · ${brl(o.valor)}`).join('\n') + '\n';
+  if (nf.length) m += `\n⏳ *Lavados que a Localiza não fechou* (${nf.length})\n` + nf.map(o => `• ${o.placa}${o.modelo ? ' ' + o.modelo : ''} · #${o.n} ${o.emp} · ${o.entrada && o.entrada.tipo === 'FILA' ? 'aceita na fila' : 'lançada manual'} · há ${diasDesde(o.fim || o.criada)} dias · ${brl(o.valor)}`).join('\n') + '\n';
   if (so.length) m += `\n⚠️ *Localiza fechou, sem ordem no sistema* (${so.length})\n` + so.map(s => `• ${s.placa} · SL ${s.sl} · ${dt(s.abertura)} · ${brl(s.valor)}`).join('\n') + '\n';
   if (dv.length) m += `\n💲 *Valor diferente* (${dv.length})\n` + dv.map(s => `• ${s.placa} · Localiza ${brl(s.valor)} × ordem #${s.ordem.n} ${brl(s.ordem.valor)}`).join('\n') + '\n';
   m += `\nPendências em aberto: *${nf.length + so.length + dv.length}*`;
