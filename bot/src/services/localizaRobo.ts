@@ -82,34 +82,68 @@ async function fazerLogin(page: any, cfg: Config): Promise<void> {
   const pedidoEm = new Date();
   await page.locator('button[type="submit"]', { hasText: 'Acessar Portal Localiza' }).click();
 
-  // Depois da senha o portal pede o código do e-mail
-  let campos: any[] = [];
-  for (let i = 0; i < 30 && !campos.length; i++) {
+  // Depois da senha o portal mostra o campo #mfa-code (abaixo da senha) e um aviso
+  // "Confirmação de envio" por cima dele, com o botão "Fechar".
+  let campo: any = null;
+  for (let i = 0; i < 30 && !campo; i++) {
     await espera(1000);
     if (!page.url().includes('#/login')) return; // entrou sem pedir código
-    campos = await camposCodigo(page);
+    const mfa = page.locator('#mfa-code');
+    if (await mfa.isVisible().catch(() => false)) campo = mfa;
+    else { const c = await camposCodigo(page); if (c.length) campo = c[0]; }
   }
-  if (!campos.length) throw new Error('O portal não mostrou o campo do código depois da senha (senha errada ou reCAPTCHA bloqueou).');
+  if (!campo) throw new Error('O portal não mostrou o campo do código depois da senha (senha errada ou reCAPTCHA bloqueou).');
+  await fecharAvisos(page);
 
   const cod = await esperarCodigo(cfg.usuarioId, pedidoEm, 4 * 60e3);
   if (!cod) throw new Error('O código do e-mail não chegou em 4 minutos (automação de e-mail do código está ativa?).');
   await prisma.localizaPortalCodigo.update({ where: { id: cod.id }, data: { usadoEm: new Date() } });
 
-  if (campos.length >= cod.codigo.length) {
-    for (let i = 0; i < cod.codigo.length; i++) await campos[i].fill(cod.codigo[i]);
-  } else {
-    await campos[0].fill(cod.codigo);
-  }
-  await espera(800);
+  await fecharAvisos(page);
+  await campo.click();
+  await campo.fill('');
+  await campo.pressSequentially(cod.codigo, { delay: 60 }); // tecla a tecla: o formulário (React) precisa dos eventos
+  await espera(500);
+  // O mesmo botão da senha confirma o código. Nunca "Solicitar código novamente": invalida o código.
+  // Enter no campo envia o formulário; a faixa de cookies às vezes tampa o botão, então
+  // a reserva é o clique direto no elemento (sem depender do que está por cima).
+  if (page.url().includes('#/login')) await campo.press('Enter').catch(() => {});
+  for (let i = 0; i < 4 && page.url().includes('#/login'); i++) await espera(1000);
   if (page.url().includes('#/login')) {
-    const botao = page.locator('button:visible', { hasText: /confirmar|validar|continuar|acessar|entrar|enviar/i }).last();
-    if (await botao.count()) await botao.click().catch(() => {});
+    await fecharAvisos(page);
+    await page.evaluate(() => {
+      const b = Array.from(document.querySelectorAll('button[type="submit"]'))
+        .find(x => /Acessar Portal Localiza/.test((x as HTMLElement).innerText)) as HTMLButtonElement | undefined;
+      b?.click();
+    });
   }
   for (let i = 0; i < 30; i++) {
     await espera(1000);
     if (!page.url().includes('#/login')) return;
   }
+  await fotoErro(page, 'codigo');
   throw new Error('O portal não aceitou o código.');
+}
+
+/** Fecha o aviso "Confirmação de envio" e a faixa de cookies, que tampam o formulário. */
+async function fecharAvisos(page: any): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    const fechar = page.locator('[role="presentation"] button:visible', { hasText: /^\s*Fechar\s*$/ });
+    if (!(await fechar.count())) break;
+    await fechar.first().click().catch(() => {});
+    await espera(400);
+  }
+  // Faixa de cookies (não é <button>): acha pelo texto
+  const cookies = page.getByText('Rejeitar', { exact: true });
+  if (await cookies.first().isVisible().catch(() => false)) await cookies.first().click({ timeout: 3000 }).catch(() => {});
+}
+
+/** Foto da tela quando o login falha, na pasta do perfil (para diagnóstico). */
+async function fotoErro(page: any, nome: string): Promise<void> {
+  try {
+    const cfg = config();
+    if (cfg) await page.screenshot({ path: path.join(cfg.perfil, `erro-${nome}.png`), fullPage: true });
+  } catch { /* sem foto */ }
 }
 
 async function lerPortal(cfg: Config): Promise<{ sls: number; notas: number }> {
