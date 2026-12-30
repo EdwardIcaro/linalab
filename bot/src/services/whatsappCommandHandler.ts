@@ -1051,6 +1051,13 @@ export async function handleIncomingMessage(
       pendingCommands.delete(from);
     }
 
+    // Portal Localiza (placa, disponível pra faturar, pagamentos): um login cobre todas as
+    // empresas do dono, então responde sem pedir empresa
+    if (empresas.length) {
+      const portalResp = await respostaPortalLocaliza(message, getContext(from)?.empresaId ?? empresas[0].id, user);
+      if (portalResp) return portalResp;
+    }
+
     // Verificar contexto ativo
     let ctx = getContext(from);
 
@@ -1201,9 +1208,6 @@ export async function handleIncomingMessage(
 
     const placasMatchAdmin = message.trim().match(/^(?:placas|confer[eê]ncia)(?:\s+(.+))?$/i);
     if (placasMatchAdmin) return handlePlacasCommand(empresaId, placasMatchAdmin[1]?.trim());
-
-    const portalRespAdmin = await respostaPortalLocaliza(message, empresaId, user);
-    if (portalRespAdmin) return portalRespAdmin;
 
     if (command === 'caixa')     return handleCaixaCommand(empresaId);
     if (command === 'pendentes') return handlePendentesCommand(empresaId);
