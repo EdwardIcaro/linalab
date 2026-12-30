@@ -1998,3 +1998,34 @@ model NovidadeEnvio {
 
   @@map("novidades_envios")
 }
+
+/// Situação no Portal Localiza de cada ordem da Localiza (e de cada SL sem ordem), recalculada
+/// pelo backend a cada 5 min. O bot só lê: a busca por placa no chat responde na hora.
+model LocalizaPlacaStatus {
+  id           String    @id @default(cuid())
+  usuarioId    String
+  chave        String    // ordem:<id> ou sl:<codigoSl>
+  placa        String
+  situacao     String    // RECENTE | NAO_FECHOU | AGUARDANDO_NOTA | EM_NOTA | PAGA | DIF_VALOR | SEM_ORDEM
+  empresaId    String?
+  ordemId      String?
+  numeroOrdem  Int?
+  modelo       String?
+  ordemStatus  String?
+  valorOrdem   Float?
+  lavadoEm     DateTime?
+  entrada      String?   // FILA | MANUAL
+  aceitaPor    String?
+  codigoSl     String?
+  agencia      String?
+  aberturaSl   DateTime?
+  valorPortal  Float?
+  nota         String?
+  pagoEm       DateTime?
+  resolvido    String?   // motivo, quando marcada como resolvida na tela
+  atualizadoEm DateTime  @default(now())
+
+  @@unique([usuarioId, chave])
+  @@index([usuarioId, placa])
+  @@map("localiza_placa_status")
+}

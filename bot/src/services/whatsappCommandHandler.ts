@@ -11,6 +11,7 @@ import { chatCompletion, chatCompletionComFerramentas, transcribeAudio } from '.
 import { historicoRecente, EstadoPersistente } from './conversaMemoria';
 import { tratarComandoMemoria, memoriasParaPrompt, FERRAMENTA_LEMBRAR, executarLembrar } from './memoriaLonga';
 import { FERRAMENTAS, executarFerramenta, FERRAMENTAS_LAVADOR, executarFerramentaLavador, extrairPlaca, podeConsultarPlaca, consultarPlacaImpl } from './linaTools';
+import { somentePlaca, respostaPlacaLocaliza, respostaDisponivel, respostaPagamentos, PERGUNTA_DISPONIVEL, PERGUNTA_PAGAMENTOS } from './localizaConsulta';
 import type { ChatCompletionTool } from 'groq-sdk/resources/chat/completions';
 import { registrarEvento, formatarErro } from './ownerNotificationService';
 import { identifyWhatsAppUser, hasPermission, getDeniedAccessMessage, getPermissionDeniedMessage, DEFAULT_LAVADOR_FEATURES, type WhatsAppUser } from './whatsappAuthService';
@@ -868,6 +869,9 @@ export async function handleIncomingMessage(
         return handlePlacasCommand(empresaId, placasMatch[1]?.trim());
       }
 
+      const portalResp = await respostaPortalLocaliza(message, empresaId, user);
+      if (portalResp) return portalResp;
+
       if (['resumo', 'resumo do dia', 'resumo diario', 'resumo diário'].includes(command))
         return handleResumoCommand(empresaId);
       // Resposta ao rodapé do resumo diário ("Para ver os detalhes, envie: detalhes")
@@ -1198,6 +1202,9 @@ export async function handleIncomingMessage(
     const placasMatchAdmin = message.trim().match(/^(?:placas|confer[eê]ncia)(?:\s+(.+))?$/i);
     if (placasMatchAdmin) return handlePlacasCommand(empresaId, placasMatchAdmin[1]?.trim());
 
+    const portalRespAdmin = await respostaPortalLocaliza(message, empresaId, user);
+    if (portalRespAdmin) return portalRespAdmin;
+
     if (command === 'caixa')     return handleCaixaCommand(empresaId);
     if (command === 'pendentes') return handlePendentesCommand(empresaId);
     if (command === 'patio' || command === 'pátio') return handlePatioCommand(empresaId);
@@ -1317,6 +1324,7 @@ const PERMISSAO_FERRAMENTA: Record<string, string> = {
   caixaDoDia: 'ver_financeiro', fechamentoCaixa: 'ver_financeiro', saidasCaixa: 'ver_financeiro',
   comissoesEmAberto: 'ver_financeiro', valesLavador: 'ver_financeiro', faturamentoLavadores: 'ver_financeiro',
   contasAPagar: 'ver_financeiro', solicitacoesLocaliza: 'gerenciar_ordens', equipe: 'gerenciar_funcionarios',
+  localizaDisponivel: 'ver_financeiro', localizaPagamentos: 'ver_financeiro',
 };
 
 const FERRAMENTAS_GESTAO: ChatCompletionTool[] = [
@@ -1328,8 +1336,27 @@ const FERRAMENTAS_GESTAO: ChatCompletionTool[] = [
   { type: 'function', function: { name: 'faturamentoLavadores', description: 'Faturamento e ordens por lavador (semana e mês, ou período em texto como "15 dias atrás", "semana passada").', parameters: { type: 'object', properties: { lavador: { type: 'string', description: 'opcional' }, periodo: { type: 'string', description: 'opcional, em português' } } } } },
   { type: 'function', function: { name: 'contasAPagar', description: 'Contas a pagar pendentes: atrasadas e as que vencem nos próximos dias.', parameters: { type: 'object', properties: { dias: { type: 'number', description: 'Janela à frente, padrão 7' } } } } },
   { type: 'function', function: { name: 'solicitacoesLocaliza', description: 'Carros pedidos pela Localiza por e-mail esperando alguém aceitar.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: { name: 'localizaDisponivel', description: 'Portal Localiza: quanto tem disponível para faturar (carros que a Localiza fechou esperando nossa nota centralizada), por agência, da última leitura do portal.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: { name: 'localizaPagamentos', description: 'Portal Localiza: notas enviadas à Localiza, quais estão a receber e quais foram pagas (valor da nota, recebido, data). Use só quando perguntarem de pagamento/recebimento da Localiza.', parameters: { type: 'object', properties: { dias: { type: 'number', description: 'Janela de pagas, padrão 30' } } } } },
   { type: 'function', function: { name: 'equipe', description: 'Lavadores ativos da empresa e como estão hoje.', parameters: { type: 'object', properties: {} } } },
 ];
+
+/**
+ * Portal Localiza sem IA (resposta na hora, da última leitura do robô):
+ * placa sozinha da Localiza → situação; "disponível pra faturar" e "o que a Localiza pagou".
+ */
+async function respostaPortalLocaliza(message: string, empresaId: string, user: WhatsAppUser): Promise<string | null> {
+  try {
+    const placa = somentePlaca(message);
+    if (placa) return podeConsultarPlaca(user) ? respostaPlacaLocaliza(placa, empresaId, hasPermission(user, 'ver_financeiro')) : null;
+    if (!hasPermission(user, 'ver_financeiro') || message.length > 160) return null;
+    if (PERGUNTA_PAGAMENTOS.test(message)) return respostaPagamentos(empresaId);
+    if (PERGUNTA_DISPONIVEL.test(message)) return respostaDisponivel(empresaId);
+  } catch (err) {
+    console.error('[WhatsApp] consulta do portal Localiza falhou:', err);
+  }
+  return null;
+}
 
 function ferramentasGestaoPara(user: WhatsAppUser): ChatCompletionTool[] {
   return FERRAMENTAS_GESTAO.filter(f => hasPermission(user, PERMISSAO_FERRAMENTA[f.function?.name ?? ''] ?? ''));
@@ -1387,6 +1414,8 @@ async function executarFerramentaGestao(nome: string, args: any, empresaId: stri
       ).join('\n');
     }
     case 'equipe': return txt(await handleLavadoresCommand(empresaId));
+    case 'localizaDisponivel': return txt(await respostaDisponivel(empresaId));
+    case 'localizaPagamentos': return txt(await respostaPagamentos(empresaId, Number(args.dias) > 0 ? Math.min(Number(args.dias), 120) : 30));
   }
   return null;
 }

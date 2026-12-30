@@ -315,7 +315,7 @@ function renderZap() {
   if (so.length) m += `\n⚠️ *Localiza fechou, sem ordem no sistema* (${so.length})\n` + so.map(s => `• ${s.placa} · SL ${s.sl} · ${dt(s.abertura)} · ${brl(s.valor)}`).join('\n') + '\n';
   if (dv.length) m += `\n💲 *Valor diferente* (${dv.length})\n` + dv.map(s => `• ${s.placa} · Localiza ${brl(s.valor)} × ordem #${s.ordem.n} ${brl(s.ordem.valor)}`).join('\n') + '\n';
   m += `\nPendências em aberto: *${nf.length + so.length + dv.length}*`;
-  document.getElementById('p-zap').innerHTML = `<div class="grupo"><h2>Aviso que os admins recebem</h2><small>Depois de cada conferência, a Lina avisa os admins do bot só do que é <b>novo</b>: pendência que apareceu e nota que a Localiza pagou. O que já foi avisado não repete. Dá para desligar por admin em Configurações › WhatsApp › Notificações ("Conferência Localiza").</small></div>
+  document.getElementById('p-zap').innerHTML = `<div class="grupo"><h2>Aviso que os admins recebem</h2><small>Depois de cada conferência, a Lina avisa os admins do bot só de <b>divergência nova</b> com o sistema (lavado não fechado, fechado sem ordem, valor diferente). Saldo a faturar e pagamentos ela responde quando alguém pergunta no chat. O que já foi avisado não repete. Dá para desligar por admin em Configurações › WhatsApp › Notificações ("Conferência Localiza").</small></div>
     <p style="font-size:12px;margin:0 0 8px">Como ficaria um aviso com as pendências abertas de agora:</p>
     <div class="zap">${esc(m)}</div>`;
 }

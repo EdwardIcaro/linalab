@@ -13,6 +13,7 @@ import { consultarManual } from './linaManual';
 import { getDateRangeBRT } from '../utils/dateUtils';
 import { fmtValor } from '../utils/formatoNumero';
 import { INCLUDE_COMISSAO, ganhoNaOrdem } from './comissaoRegras';
+import { statusPortalParaContexto } from './localizaConsulta';
 
 export const FERRAMENTAS: ChatCompletionTool[] = [
   {
@@ -339,6 +340,8 @@ export async function consultarPlacaImpl(placaBruta: string, empresaId: string, 
 
   const veiculoDaEmpresa = veiculo && (veiculo.cliente.empresaId === empresaId || ordens.length > 0);
   if (!veiculoDaEmpresa && !lcVeiculo && solicitacoes.length === 0) {
+    const portal = await statusPortalParaContexto(placa, empresaId);
+    if (portal) return `A placa ${placa} não tem cadastro nesta empresa.${portal}`;
     return `A placa ${placa} não tem cadastro, ordem nem pedido da Localiza nesta empresa.`;
   }
 
@@ -380,7 +383,9 @@ export async function consultarPlacaImpl(placaBruta: string, empresaId: string, 
     ).join('\n'));
   }
 
-  return partes.join('\n\n');
+  // Placa da Localiza: situação no portal (ordem fechada? em nota? paga?)
+  const portal = await statusPortalParaContexto(placa, empresaId);
+  return partes.join('\n\n') + portal;
 }
 
 function explicarSistemaImpl(topico: string): string {

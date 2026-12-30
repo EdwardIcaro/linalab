@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import prisma from '../db';
 import { dateToStrBRT } from '../utils/dateUtils';
 
@@ -210,12 +211,13 @@ const brl = (v: number) => (v || 0).toLocaleString('pt-BR', { style: 'currency',
 const ddmm = (d: Date) => { const s = dateToStrBRT(d); return `${s.slice(8, 10)}/${s.slice(5, 7)}`; };
 const diasDesde = (d: Date, agora: Date) => Math.max(0, Math.floor((agora.getTime() - d.getTime()) / DIA));
 
-export function montarAviso(c: Conferencia, novas: Set<string>, notasPagas: Conferencia['notas']): string | null {
+/** Aviso só de divergência com o sistema. Pagamentos e saldo a faturar a Lina responde quando perguntam. */
+export function montarAviso(c: Conferencia, novas: Set<string>): string | null {
   const p = pendencias(c);
   const nf = p.naoFechou.filter(o => novas.has(chaveOrdem(o)));
   const so = p.semOrdem.filter(s => novas.has(chaveSemOrdem(s)));
   const dv = p.difValor.filter(s => novas.has(chaveValor(s)));
-  if (!nf.length && !so.length && !dv.length && !notasPagas.length) return null;
+  if (!nf.length && !so.length && !dv.length) return null;
 
   let m = `🔎 *Conferência Localiza*\n`;
   if (nf.length) {
@@ -229,10 +231,6 @@ export function montarAviso(c: Conferencia, novas: Set<string>, notasPagas: Conf
   if (dv.length) {
     m += `\n💲 *Valor diferente* (${dv.length})\n`;
     m += dv.map(s => `• ${s.placa} · Localiza ${brl(s.valor)} × ordem #${s.ordem.n} ${brl(s.ordem.valor)}`).join('\n') + '\n';
-  }
-  if (notasPagas.length) {
-    m += `\n💰 *Nota paga pela Localiza*\n`;
-    m += notasPagas.map(n => `• NF ${n.nota} · ${n.agencia} · ${brl(n.recebido ?? n.valor)} recebidos`).join('\n') + '\n';
   }
   const total = p.naoFechou.length + p.semOrdem.length + p.difValor.length;
   m += `\nPendências em aberto: *${total}*`;
@@ -268,8 +266,8 @@ async function destinosAviso(empresaIds: string[]): Promise<string[]> {
 }
 
 /**
- * Depois de cada leitura nova do portal: avisa só o que mudou (pendência que apareceu,
- * nota que foi paga). O que já foi avisado fica em `avisados` e não repete.
+ * Depois de cada leitura nova do portal: avisa só pendência nova (divergência com o sistema).
+ * O que já foi avisado fica em `avisados` e não repete.
  */
 export async function avisarMudancas(usuarioId: string): Promise<number> {
   const estado = await prisma.localizaConferencia.findUnique({ where: { usuarioId } });
@@ -277,16 +275,11 @@ export async function avisarMudancas(usuarioId: string): Promise<number> {
   if (estado.avisadoAte && estado.avisadoAte >= estado.ultimaSync) return 0;
 
   const c = await montarConferencia(usuarioId);
-  const primeiraVez = !estado.avisados;
   const avisados = new Set<string>(Array.isArray(estado.avisados) ? (estado.avisados as string[]) : []);
   const p = pendencias(c);
   const chavesAbertas = [...p.naoFechou.map(chaveOrdem), ...p.semOrdem.map(chaveSemOrdem), ...p.difValor.map(chaveValor)];
   const novas = new Set(chavesAbertas.filter(k => !avisados.has(k)));
-  // 1ª leitura: as notas já pagas são passado, não novidade
-  const pagas = c.notas.filter(n => n.pago && !avisados.has(`pago:${n.id}`));
-  const notasPagas = primeiraVez ? [] : pagas;
-
-  const texto = montarAviso(c, novas, notasPagas);
+  const texto = montarAviso(c, novas);
   let enviados = 0;
   if (texto && c.empresas.length) {
     const alvos = await destinosAviso(c.empresas.map(e => e.id));
@@ -298,20 +291,72 @@ export async function avisarMudancas(usuarioId: string): Promise<number> {
     }
   }
   for (const k of novas) avisados.add(k);
-  for (const n of pagas) avisados.add(`pago:${n.id}`);
   await prisma.localizaConferencia.update({
     where: { usuarioId },
     data: { avisados: [...avisados], avisadoAte: estado.ultimaSync },
   });
-  if (texto) console.log(`[ConfLocaliza] ${usuarioId}: ${novas.size} pendência(s) nova(s), ${notasPagas.length} nota(s) paga(s) → ${enviados} envio(s).`);
+  if (texto) console.log(`[ConfLocaliza] ${usuarioId}: ${novas.size} pendência(s) nova(s) → ${enviados} envio(s).`);
   return enviados;
 }
 
-/** Cron: roda para todo dono com leitura nova ainda não avisada. */
+// ── Status por placa (busca do bot) ──────────────────────────────────────────
+
+const ultimoStatus = new Map<string, string>();
+
+/**
+ * Grava em `localiza_placa_status` a situação no portal de cada ordem da Localiza (aceita,
+ * em andamento ou finalizada) e de cada SL sem ordem. O bot lê dali: placa no chat responde
+ * na hora. Só regrava quando algo mudou.
+ */
+export async function gravarStatusPlacas(usuarioId: string): Promise<number> {
+  const c = await montarConferencia(usuarioId);
+  if (!c.ativo) return 0;
+  const res = (k: string) => c.resolvidos[k]?.motivo ?? null;
+  const linhas: any[] = [];
+  const daOrdem = (o: OrdemConf) => ({
+    placa: o.placa, empresaId: o.empresaId, ordemId: o.id, numeroOrdem: o.n, modelo: o.modelo,
+    ordemStatus: o.status, valorOrdem: o.valor, lavadoEm: o.fim ?? o.criada,
+  });
+  const daSl = (s: SlConf) => ({
+    codigoSl: s.sl, agencia: AGENCIAS[s.ag] || s.ag, aberturaSl: s.abertura, valorPortal: s.valor,
+    nota: s.nota, pagoEm: s.pago,
+  });
+  for (const o of c.recentes) linhas.push({ chave: chaveOrdem(o), situacao: 'RECENTE', ...daOrdem(o), resolvido: null });
+  for (const o of c.naoFechou) linhas.push({ chave: chaveOrdem(o), situacao: 'NAO_FECHOU', ...daOrdem(o), resolvido: res(chaveOrdem(o)) });
+  for (const s of c.aguardando) linhas.push({ chave: chaveOrdem(s.ordem), situacao: 'AGUARDANDO_NOTA', ...daOrdem(s.ordem), ...daSl(s), resolvido: null });
+  for (const s of c.fechados) linhas.push({ chave: chaveOrdem(s.ordem), situacao: s.pago ? 'PAGA' : 'EM_NOTA', ...daOrdem(s.ordem), ...daSl(s), resolvido: null });
+  for (const s of c.difValor) linhas.push({ chave: chaveOrdem(s.ordem), situacao: 'DIF_VALOR', ...daOrdem(s.ordem), ...daSl(s), resolvido: res(chaveValor(s)) });
+  for (const s of c.semOrdem) linhas.push({ chave: chaveSemOrdem(s), situacao: 'SEM_ORDEM', placa: s.placa, ...daSl(s), resolvido: res(chaveSemOrdem(s)) });
+
+  // Como cada ordem entrou: aceita na fila de solicitações ou lançada à mão
+  const ordemIds = linhas.map(l => l.ordemId).filter(Boolean) as string[];
+  const sols = ordemIds.length ? await prisma.solicitacaoLavagem.findMany({
+    where: { ordemId: { in: ordemIds } }, select: { ordemId: true, aceitaPorNome: true },
+  }) : [];
+  const fila = new Map(sols.map(s => [s.ordemId as string, s.aceitaPorNome]));
+  for (const l of linhas) {
+    if (!l.ordemId) continue;
+    l.entrada = fila.has(l.ordemId) ? 'FILA' : 'MANUAL';
+    l.aceitaPor = fila.get(l.ordemId) ?? null;
+  }
+
+  const hash = createHash('sha1').update(JSON.stringify(linhas)).digest('hex');
+  if (ultimoStatus.get(usuarioId) === hash) return 0;
+  await prisma.$transaction([
+    prisma.localizaPlacaStatus.deleteMany({ where: { usuarioId } }),
+    prisma.localizaPlacaStatus.createMany({ data: linhas.map(l => ({ ...l, usuarioId })) }),
+  ]);
+  ultimoStatus.set(usuarioId, hash);
+  return linhas.length;
+}
+
+/** Cron (5 min): status por placa de todo dono; aviso só quando há leitura nova. */
 export async function cronAvisoConferencia(): Promise<void> {
   try {
     const estados = await prisma.localizaConferencia.findMany({ where: { ultimaSync: { not: null } }, select: { usuarioId: true, ultimaSync: true, avisadoAte: true } });
     for (const e of estados) {
+      // Status por placa: toda rodada (pega ordem aceita/finalizada entre uma leitura e outra)
+      await gravarStatusPlacas(e.usuarioId).catch(err => console.error('[ConfLocaliza] status placas:', err instanceof Error ? err.message : err));
       if (e.avisadoAte && e.ultimaSync && e.avisadoAte >= e.ultimaSync) continue;
       await avisarMudancas(e.usuarioId).catch(err => console.error('[ConfLocaliza] aviso:', err instanceof Error ? err.message : err));
     }

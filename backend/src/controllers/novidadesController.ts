@@ -20,6 +20,21 @@ export const CARGOS: Record<string, string> = {
 /** Textos prontos das funções novas — o mais novo primeiro. Editáveis na tela antes de enviar. */
 export const MODELOS_NOVIDADE = [
   {
+    id: 'placa-localiza-no-chat',
+    titulo: 'Placa e saldo da Localiza no chat',
+    data: '2026-12-30',
+    sugeridoPara: ['ADMIN', 'CAIXA', 'FINANCEIRO'],
+    texto:
+      '🆕 *Novidade na Lina: consulta da Localiza pelo chat*\n\n' +
+      'Agora é só mandar a *placa* aqui (ex.: TYU2I81) que a Lina responde na hora a situação do carro da Localiza:\n' +
+      '• se a Localiza já fechou ou ainda não\n' +
+      '• se está esperando nota, em nota ou já foi paga\n' +
+      '• se a ordem veio da fila ou foi lançada à mão\n\n' +
+      'Também dá para perguntar:\n' +
+      '• "quanto tem disponível pra faturar na Localiza?" (por agência)\n' +
+      '• "o que a Localiza pagou?"',
+  },
+  {
     id: 'conferencia-localiza',
     titulo: 'Conferência Localiza',
     data: '2026-12-28',
